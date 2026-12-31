@@ -774,19 +774,38 @@
     return true;
   }
 
-  function triggerJsonDownload(fileName, dataObject) {
+  async function triggerJsonDownload(fileName, dataObject) {
     var json = JSON.stringify(dataObject, null, 2);
     var blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    if (window.platformServices && typeof window.platformServices.saveFile === 'function') {
+      var saveResult = await window.platformServices.saveFile({
+        name: fileName,
+        mimeType: 'application/json;charset=utf-8',
+        data: blob
+      });
+      if (saveResult && saveResult.status === 'cancel') {
+        return false;
+      }
+      if (!saveResult || saveResult.status !== 'success') {
+        throw new Error(saveResult && saveResult.error ? String(saveResult.error) : 'Library export failed.');
+      }
+      return true;
+    }
+
     var url = URL.createObjectURL(blob);
-    var anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = fileName;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    window.setTimeout(function() {
-      URL.revokeObjectURL(url);
-    }, 0);
+    try {
+      var anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = fileName;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      return true;
+    } finally {
+      window.setTimeout(function() {
+        URL.revokeObjectURL(url);
+      }, 0);
+    }
   }
 
   function normalizePatternExportFileBaseName(name) {
@@ -825,7 +844,7 @@
     }
     var payload = buildSinglePatternExportPayload(record);
     var fileBaseName = normalizePatternExportFileBaseName(record.patternName || 'stitchlab-pattern');
-    triggerJsonDownload(fileBaseName + '.stitchpattern.json', payload);
+    await triggerJsonDownload(fileBaseName + '.stitchpattern.json', payload);
     return payload;
   }
 
@@ -837,7 +856,7 @@
       exportedAt: nowIso(),
       records: getPatternLibrarySnapshot()
     };
-    triggerJsonDownload('stitchlab-pattern-library.json', payload);
+    await triggerJsonDownload('stitchlab-pattern-library.json', payload);
     return payload;
   }
 

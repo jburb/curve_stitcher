@@ -12,6 +12,7 @@
     "whats-new:reorder": "node scripts/reorder-whats-new.mjs",
     "whats-new:build": "node scripts/build-whats-new.mjs",
     "whats-new:generate": "npm run whats-new:capture && npm run whats-new:build",
+    "test:unit": "node --test tests/unit/**/*.test.mjs",
     "test:e2e": "playwright test",
     "test:e2e:headed": "playwright test --headed",
     "test:e2e:ui": "playwright test --ui",

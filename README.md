@@ -13,16 +13,17 @@ The runtime is loaded in deterministic order from stitchlab.html, and ownership 
 | 4 | js/app/experience-library.js | Experience metadata/config catalog | Source of experience labels/content metadata used by runtime and UI. |
 | 5 | js/app/narration.js | About-page narration extraction, iframe allowlist, narration bridge helpers | Handles doc-path safety and narration text exchange. |
 | 6 | js/app/state-url-persistence.js | URL schema, sanitizers, per-experience state serialization and hydration helpers | Canonical place for state shape and normalization logic. |
-| 7 | js/app/pattern-library.js | Pattern library persistence and schema normalization (IndexedDB runtime adapter + deploy-target bridge surface) | Owns save/load records, discovery seeding/upserts, and import/export JSON payloads. |
-| 8 | js/app/experience-runtime.js | Global runtime orchestration, theme/audio state, experience switching, shared visibility rules | Owns cross-experience lifecycle coordination. |
-| 9 | js/app/stitching-core.js | Stitching geometry, point computation, frame fitting, thread drawing, animation rendering | Canonical stitching render/animation engine. |
-| 10 | js/app/triangula.js | Triangula geometry, timeline, static/animated rendering | Experience-specific implementation. |
-| 11 | js/app/squarus.js | Squarus polyomino generation, sequencing, layout/animation helpers | Experience-specific implementation. |
-| 12 | js/app/mashrabiya.js | Mashrabiya geometry, fill classification, timeline, static/animated rendering | Experience-specific implementation. |
-| 13 | js/app/export.js | Export modals, naming normalization, SVG/guide/zip generation | Export-only workflow and asset builders. |
-| 14 | js/app/acknowledgments.js | Acknowledgments modal flow and stage renderer, plus currently coupled wiring/helpers needed by that flow | This file is intentionally in a mixed-ownership state right now because that is the known passing configuration. |
-| 15 | js/app/sewing-cards.js | Sewing cards modal runtime, card deck navigation, and PDF.js viewer lifecycle/render state | Owns card image + PDF sync behavior, modal open/close lifecycle, and sewing-cards debug telemetry. |
-| 16 | js/app/ui-wiring.js | Shared DOM event wiring and startup initialization | Wires controls/events and bootstraps initial runtime state. |
+| 7 | js/app/platform-services.js | Runtime packaging adapter (`web`/`tauri-desktop`/`tauri-mobile`) for native-sensitive file operations | Owns `saveFile`, `openFile`, `exportAndShare`, and runtime detection contract for feature modules. |
+| 8 | js/app/pattern-library.js | Pattern library persistence and schema normalization (IndexedDB runtime adapter + deploy-target bridge surface) | Owns save/load records, discovery seeding/upserts, and import/export JSON payloads. |
+| 9 | js/app/experience-runtime.js | Global runtime orchestration, theme/audio state, experience switching, shared visibility rules | Owns cross-experience lifecycle coordination. |
+| 10 | js/app/stitching-core.js | Stitching geometry, point computation, frame fitting, thread drawing, animation rendering | Canonical stitching render/animation engine. |
+| 11 | js/app/triangula.js | Triangula geometry, timeline, static/animated rendering | Experience-specific implementation. |
+| 12 | js/app/squarus.js | Squarus polyomino generation, sequencing, layout/animation helpers | Experience-specific implementation. |
+| 13 | js/app/mashrabiya.js | Mashrabiya geometry, fill classification, timeline, static/animated rendering | Experience-specific implementation. |
+| 14 | js/app/export.js | Export modals, naming normalization, SVG/guide/zip generation | Export-only workflow and asset builders. |
+| 15 | js/app/acknowledgments.js | Acknowledgments modal flow and stage renderer, plus currently coupled wiring/helpers needed by that flow | This file is intentionally in a mixed-ownership state right now because that is the known passing configuration. |
+| 16 | js/app/sewing-cards.js | Sewing cards modal runtime, card deck navigation, and PDF.js viewer lifecycle/render state | Owns card image + PDF sync behavior, modal open/close lifecycle, and sewing-cards debug telemetry. |
+| 17 | js/app/ui-wiring.js | Shared DOM event wiring and startup initialization | Wires controls/events and bootstraps initial runtime state. |
 
 ## Development Notes
 

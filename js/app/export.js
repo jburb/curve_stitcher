@@ -175,12 +175,24 @@ async function runExportFromModalSelection() {
   try {
     if (typeof JSZip === 'undefined') {
       // Fallback path if zip library fails to load.
-      downloadCurrentDesignSvg(baseName, options);
+      var savedSvg = await downloadCurrentDesignSvg(baseName, options);
+      if (!savedSvg) {
+        closeExportOptionsModal();
+        return;
+      }
       if (options.includeGuide) {
-        downloadStitchingGuide(baseName, options);
+        var savedGuide = await downloadStitchingGuide(baseName, options);
+        if (!savedGuide) {
+          closeExportOptionsModal();
+          return;
+        }
       }
       if (options.includePreview) {
-        downloadPreviewImage(baseName);
+        var savedPreview = await downloadPreviewImage(baseName);
+        if (!savedPreview) {
+          closeExportOptionsModal();
+          return;
+        }
       }
     } else {
       await downloadExportZipBundle(baseName, options);
@@ -225,18 +237,22 @@ async function runKidFriendlySaveSelection(mode, options) {
 
   function exportFromActiveContext(exportBaseName, contextOptions) {
     if (normalizedMode === 'image') {
-      downloadPreviewImage(exportBaseName, { appendPreviewSuffix: false });
-      return Promise.resolve();
+      return downloadPreviewImage(exportBaseName, { appendPreviewSuffix: false });
     }
     if (typeof JSZip === 'undefined') {
-      downloadCurrentDesignSvg(exportBaseName, contextOptions);
-      if (contextOptions.includeGuide) {
-        downloadStitchingGuide(exportBaseName, contextOptions);
-      }
-      if (contextOptions.includePreview) {
-        downloadPreviewImage(exportBaseName);
-      }
-      return Promise.resolve();
+      return (async function() {
+        var savedSvg = await downloadCurrentDesignSvg(exportBaseName, contextOptions);
+        if (!savedSvg) return false;
+        if (contextOptions.includeGuide) {
+          var savedGuide = await downloadStitchingGuide(exportBaseName, contextOptions);
+          if (!savedGuide) return false;
+        }
+        if (contextOptions.includePreview) {
+          var savedPreview = await downloadPreviewImage(exportBaseName);
+          if (!savedPreview) return false;
+        }
+        return true;
+      })();
     }
     return downloadExportZipBundle(exportBaseName, contextOptions);
   }
@@ -379,6 +395,25 @@ function triggerBlobDownload(blob, fileName) {
   window.setTimeout(function() {
     URL.revokeObjectURL(url);
   }, 0);
+}
+
+async function saveExportBlob(blob, fileName, mimeType) {
+  if (window.platformServices && typeof window.platformServices.saveFile === 'function') {
+    var saveResult = await window.platformServices.saveFile({
+      name: fileName,
+      mimeType: mimeType || (blob && blob.type) || 'application/octet-stream',
+      data: blob
+    });
+    if (saveResult && saveResult.status === 'cancel') {
+      return false;
+    }
+    if (!saveResult || saveResult.status !== 'success') {
+      throw new Error(saveResult && saveResult.error ? String(saveResult.error) : 'File save failed.');
+    }
+    return true;
+  }
+  triggerBlobDownload(blob, fileName);
+  return true;
 }
 
 function buildTriangulaDesignSvgString() {
@@ -1019,10 +1054,10 @@ function buildCurrentDesignSvgString(options) {
   return lines.join('\n');
 }
 
-function downloadCurrentDesignSvg(fileBaseName, options) {
+async function downloadCurrentDesignSvg(fileBaseName, options) {
   var svgString = buildCurrentDesignSvgString(options);
   var blob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
-  triggerBlobDownload(blob, fileBaseName + '.svg');
+  return saveExportBlob(blob, fileBaseName + '.svg', 'image/svg+xml;charset=utf-8');
 }
 
 function createCurrentDesignSvgBlob(options) {
@@ -1330,10 +1365,10 @@ function buildExportGuideText(fileBaseName, options) {
   return buildStitchingGuideText(fileBaseName, options || {});
 }
 
-function downloadStitchingGuide(fileBaseName, options) {
+async function downloadStitchingGuide(fileBaseName, options) {
   var text = buildExportGuideText(fileBaseName, options || {});
   var blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
-  triggerBlobDownload(blob, getExportGuideFileName(fileBaseName));
+  return saveExportBlob(blob, getExportGuideFileName(fileBaseName), 'text/plain;charset=utf-8');
 }
 
 function createStitchingGuideBlob(fileBaseName, options) {
@@ -1344,10 +1379,17 @@ function createStitchingGuideBlob(fileBaseName, options) {
 function downloadPreviewImage(fileBaseName, options) {
   options = options || {};
   var appendPreviewSuffix = options.appendPreviewSuffix !== false;
-  capturePreviewImageBlob(function(blob) {
-    if (!blob) return;
-    var fileName = appendPreviewSuffix ? (fileBaseName + '-preview.png') : (fileBaseName + '.png');
-    triggerBlobDownload(blob, fileName);
+  return new Promise(function(resolve, reject) {
+    capturePreviewImageBlob(function(blob) {
+      if (!blob) {
+        resolve(false);
+        return;
+      }
+      var fileName = appendPreviewSuffix ? (fileBaseName + '-preview.png') : (fileBaseName + '.png');
+      saveExportBlob(blob, fileName, 'image/png')
+        .then(resolve)
+        .catch(reject);
+    });
   });
 }
 
@@ -1393,6 +1435,6 @@ async function downloadExportZipBundle(fileBaseName, options) {
   }
 
   var zipBlob = await zip.generateAsync({ type: 'blob' });
-  triggerBlobDownload(zipBlob, fileBaseName + '.zip');
+  return saveExportBlob(zipBlob, fileBaseName + '.zip', 'application/zip');
 }
 

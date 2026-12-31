@@ -1255,45 +1255,117 @@ if (patternLibraryExportBtn) {
   });
 }
 
-if ((patternLibraryImportBtn || patternLibraryImportPatternBtn) && patternLibraryImportInput) {
-  var openPatternLibraryImportPicker = function(mode) {
-    patternLibraryImportInput.dataset.importMode = mode;
-    patternLibraryImportInput.click();
-  };
+if (patternLibraryImportBtn || patternLibraryImportPatternBtn) {
+  function decodeImportedJsonText(importResult) {
+    if (!importResult) return '';
+    if (typeof importResult.text === 'string' && importResult.text) {
+      return importResult.text;
+    }
+    if (importResult.bytes && importResult.bytes.length && typeof TextDecoder !== 'undefined') {
+      try {
+        return new TextDecoder('utf-8').decode(importResult.bytes);
+      } catch (error) {
+        return '';
+      }
+    }
+    return '';
+  }
 
-  if (patternLibraryImportBtn) {
-    patternLibraryImportBtn.addEventListener('click', () => {
-      openPatternLibraryImportPicker('any');
+  function requestImportJsonViaFallbackInput() {
+    return new Promise(function(resolve, reject) {
+      if (!patternLibraryImportInput) {
+        reject(new Error('Pattern library import is unavailable.'));
+        return;
+      }
+
+      function cleanup() {
+        patternLibraryImportInput.removeEventListener('change', handleChange);
+        patternLibraryImportInput.removeEventListener('cancel', handleCancel);
+      }
+
+      async function handleChange() {
+        try {
+          var file = patternLibraryImportInput.files && patternLibraryImportInput.files[0];
+          if (!file) {
+            cleanup();
+            resolve(null);
+            return;
+          }
+          var text = await file.text();
+          cleanup();
+          resolve(text);
+        } catch (error) {
+          cleanup();
+          reject(error);
+        } finally {
+          patternLibraryImportInput.value = '';
+        }
+      }
+
+      function handleCancel() {
+        cleanup();
+        resolve(null);
+      }
+
+      patternLibraryImportInput.addEventListener('change', handleChange);
+      patternLibraryImportInput.addEventListener('cancel', handleCancel);
+      patternLibraryImportInput.click();
     });
   }
 
-  if (patternLibraryImportPatternBtn) {
-    patternLibraryImportPatternBtn.addEventListener('click', () => {
-      openPatternLibraryImportPicker('single');
-    });
+  async function requestImportJsonText(importMode) {
+    if (window.platformServices && typeof window.platformServices.openFile === 'function') {
+      var openResult = await window.platformServices.openFile({
+        mimeTypes: ['application/json'],
+        inputElement: patternLibraryImportInput || null
+      });
+      if (!openResult || openResult.status === 'cancel') {
+        return null;
+      }
+      if (openResult.status !== 'success') {
+        throw new Error(openResult.error || 'Pattern library import failed.');
+      }
+      var jsonText = decodeImportedJsonText(openResult);
+      if (!jsonText) {
+        throw new Error('Unable to read import file.');
+      }
+      return jsonText;
+    }
+    return requestImportJsonViaFallbackInput(importMode);
   }
 
-  patternLibraryImportInput.addEventListener('change', async () => {
-    var file = patternLibraryImportInput.files && patternLibraryImportInput.files[0];
-    if (!file) return;
-    var importMode = String(patternLibraryImportInput.dataset.importMode || 'any');
+  async function runPatternLibraryImportFromFile(importMode) {
+    var mode = importMode === 'single' ? 'single' : 'any';
     try {
-      var text = await file.text();
+      var text = await requestImportJsonText(mode);
+      if (text === null) {
+        return;
+      }
       if (typeof importPatternLibraryFromJsonText !== 'function') {
         throw new Error('Pattern library import is unavailable.');
       }
-      var result = await importPatternLibraryFromJsonText(text, { allowedMode: importMode });
+      var result = await importPatternLibraryFromJsonText(text, { allowedMode: mode });
       renderDiscoveryLibrary();
       var label = (result && result.importMode === 'single') ? 'Pattern import complete.' : 'Library import complete.';
       var summary = label + ' Added: ' + String(result && result.importedCount || 0) + ', updated: ' + String(result && result.updatedCount || 0) + ', skipped: ' + String(result && result.skippedCount || 0) + '.';
       alert(summary);
     } catch (error) {
-      var fallbackLabel = importMode === 'single' ? 'Pattern import failed.' : 'Library import failed.';
+      var fallbackLabel = mode === 'single' ? 'Pattern import failed.' : 'Library import failed.';
       alert((error && error.message) ? error.message : fallbackLabel);
     }
-    delete patternLibraryImportInput.dataset.importMode;
-    patternLibraryImportInput.value = '';
-  });
+  }
+
+  if (patternLibraryImportBtn) {
+    patternLibraryImportBtn.addEventListener('click', () => {
+      runPatternLibraryImportFromFile('any');
+    });
+  }
+
+  if (patternLibraryImportPatternBtn) {
+    patternLibraryImportPatternBtn.addEventListener('click', () => {
+      runPatternLibraryImportFromFile('single');
+    });
+  }
 }
 
 if (experienceAcknowledgmentsToggle) {
