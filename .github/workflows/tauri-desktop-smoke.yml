@@ -1,0 +1,74 @@
+name: Tauri Desktop Smoke Build
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'src-tauri/**'
+      - 'js/**'
+      - 'assets/**'
+      - 'docs/**'
+      - 'stitchlab.html'
+      - 'main.css'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'scripts/prepare-tauri-dist.mjs'
+      - '.github/workflows/tauri-desktop-smoke.yml'
+  push:
+    branches:
+      - main
+
+jobs:
+  linux-smoke-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libxdo-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libssl-dev
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build unsigned Debian bundle
+        run: npm run tauri:build -- --bundles deb
+
+      - name: Assert bundled app excludes test artifacts
+        run: |
+          set -euo pipefail
+          DEB_PATH="$(ls -1 src-tauri/target/release/bundle/deb/*.deb | head -n 1)"
+          echo "Inspecting bundle: ${DEB_PATH}"
+          dpkg-deb -c "${DEB_PATH}" > /tmp/deb-contents.txt
+          if grep -E "(playwright-report|test-results|tests/e2e)" /tmp/deb-contents.txt; then
+            echo "Unexpected test artifact path found in package."
+            exit 1
+          fi
+
+      - name: Upload bundle artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: tauri-linux-deb-smoke
+          path: src-tauri/target/release/bundle/deb/*.deb
+          if-no-files-found: error

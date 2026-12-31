@@ -49,6 +49,15 @@
     return new Date().toISOString();
   }
 
+  function recordPatternLibraryRuntimeError(eventName, details) {
+    if (typeof window.recordPackagedRuntimeError !== 'function') return;
+    try {
+      window.recordPackagedRuntimeError(eventName, details || {});
+    } catch (error) {
+      // Keep pattern-library flow resilient when diagnostics logging fails.
+    }
+  }
+
   function generateRecordId(prefix) {
     var stamp = Date.now().toString(36);
     var random = Math.random().toString(36).slice(2, 9);
@@ -787,6 +796,11 @@
         return false;
       }
       if (!saveResult || saveResult.status !== 'success') {
+        recordPatternLibraryRuntimeError('pattern-library.export.save.failed', {
+          fileName: fileName,
+          status: saveResult && saveResult.status ? String(saveResult.status) : 'unknown',
+          error: saveResult && saveResult.error ? String(saveResult.error) : 'Library export failed.'
+        });
         throw new Error(saveResult && saveResult.error ? String(saveResult.error) : 'Library export failed.');
       }
       return true;
@@ -900,6 +914,9 @@
     try {
       parsed = JSON.parse(String(jsonText || '{}'));
     } catch (error) {
+      recordPatternLibraryRuntimeError('pattern-library.import.json-parse.failed', {
+        error: error && error.message ? String(error.message) : 'Import file is not valid JSON.'
+      });
       throw new Error('Import file is not valid JSON.');
     }
 
@@ -917,6 +934,9 @@
       rawRecords = [parsed.record];
       importMode = 'single';
     } else {
+      recordPatternLibraryRuntimeError('pattern-library.import.schema.invalid', {
+        error: 'Import file has an unsupported format.'
+      });
       throw new Error('Import file has an unsupported format.');
     }
 

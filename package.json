@@ -3,6 +3,7 @@
   "private": true,
   "scripts": {
     "build:web": "echo \"Static assets are source-controlled; no frontend build step required.\"",
+    "prepare:tauri:dist": "node scripts/prepare-tauri-dist.mjs",
     "setup:tts:prebuilt": "node scripts/build-prebuilt-narration.mjs",
     "setup:tts:prebuilt:manifest": "node scripts/build-prebuilt-narration.mjs --manifest-only",
     "setup:tts:prebuilt:force": "node scripts/build-prebuilt-narration.mjs --force",

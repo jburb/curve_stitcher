@@ -3439,6 +3439,141 @@ test.describe('StitchLab regressions', () => {
     expect(dialogMessages[dialogMessages.length - 1]).toContain('Pattern import complete. Added: 1, updated: 0, skipped: 0.');
   });
 
+  test('pattern save-export-import loop preserves key fields without corruption', async ({ page }) => {
+    await suppressStartupOnboarding(page);
+    await page.goto('/stitchlab.html');
+
+    var patternName = 'Loop Integrity Pattern ' + String(Date.now());
+    var patternDescription = 'Loop integrity regression payload.';
+
+    await page.locator('#kid-save-toggle').click();
+    const saveModal = page.locator('#pattern-save-modal');
+    await expect(saveModal).toHaveClass(/open/);
+    await page.locator('#pattern-save-name-input').fill(patternName);
+    await page.locator('#pattern-save-description-input').fill(patternDescription);
+    await page.locator('#pattern-save-confirm-btn').click();
+    await expect(saveModal).not.toHaveClass(/open/);
+
+    const exportedPayload = await page.evaluate(({ targetName }) => {
+      if (typeof window.getPatternLibrarySnapshot !== 'function') return null;
+      var records = window.getPatternLibrarySnapshot();
+      var match = null;
+      for (var i = 0; i < records.length; i++) {
+        if (records[i] && records[i].kind === 'user' && records[i].patternName === targetName) {
+          match = records[i];
+          break;
+        }
+      }
+      if (!match) return null;
+      return {
+        schema: 'stitchlab.pattern',
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        record: JSON.parse(JSON.stringify(match))
+      };
+    }, { targetName: patternName });
+    expect(exportedPayload).not.toBeNull();
+    expect(exportedPayload.record.patternName).toBe(patternName);
+    expect(exportedPayload.record.patternDescription).toBe(patternDescription);
+
+    await page.evaluate(({ targetName }) => {
+      if (typeof window.getPatternLibrarySnapshot !== 'function' || typeof window.deleteUserPattern !== 'function') return;
+      var records = window.getPatternLibrarySnapshot();
+      for (var i = 0; i < records.length; i++) {
+        if (records[i] && records[i].kind === 'user' && records[i].patternName === targetName) {
+          return window.deleteUserPattern(records[i].id);
+        }
+      }
+    }, { targetName: patternName });
+
+    await page.evaluate(({ payload }) => {
+      if (typeof window.importPatternLibraryFromJsonText !== 'function') return;
+      return window.importPatternLibraryFromJsonText(JSON.stringify(payload), { allowedMode: 'single' });
+    }, { payload: exportedPayload });
+
+    const importedProbe = await page.evaluate(({ targetName }) => {
+      if (typeof window.getPatternLibrarySnapshot !== 'function') return null;
+      var records = window.getPatternLibrarySnapshot();
+      for (var i = 0; i < records.length; i++) {
+        if (records[i] && records[i].kind === 'user' && records[i].patternName === targetName) {
+          return {
+            patternName: records[i].patternName,
+            patternDescription: records[i].patternDescription,
+            patternUrl: records[i].patternUrl
+          };
+        }
+      }
+      return null;
+    }, { targetName: patternName });
+
+    expect(importedProbe).not.toBeNull();
+    expect(importedProbe.patternName).toBe(patternName);
+    expect(importedProbe.patternDescription).toBe(patternDescription);
+    expect(String(importedProbe.patternUrl || '')).toContain('stitchlab.html');
+  });
+
+  test('packaged-runtime diagnostics log captures export failures and persists across reload', async ({ page }) => {
+    await suppressStartupOnboarding(page);
+    await page.goto('/stitchlab.html');
+
+    await page.evaluate(() => {
+      if (typeof window.clearPackagedRuntimeErrorLog === 'function') {
+        window.clearPackagedRuntimeErrorLog();
+      }
+      if (!window.platformServices || typeof window.platformServices.saveFile !== 'function') return;
+      var originalSaveFile = window.platformServices.saveFile.bind(window.platformServices);
+      window.__runtimeLogProbe = {
+        restore: function() {
+          if (window.platformServices) {
+            window.platformServices.saveFile = originalSaveFile;
+          }
+        }
+      };
+      window.platformServices.saveFile = async function() {
+        return {
+          ok: false,
+          status: 'error',
+          error: 'Injected export save failure'
+        };
+      };
+    });
+
+    const dialogMessages = [];
+    page.on('dialog', async (dialog) => {
+      dialogMessages.push(dialog.message());
+      await dialog.accept();
+    });
+
+    await page.locator('#gear').click();
+    await page.locator('#advanced-export-svg').click();
+    await page.locator('#export-confirm-btn').click();
+
+    await expect.poll(() => dialogMessages.length).toBeGreaterThan(0);
+    expect(dialogMessages[dialogMessages.length - 1]).toContain('Export failed');
+
+    const beforeReload = await page.evaluate(() => {
+      if (typeof window.getPackagedRuntimeErrorLog !== 'function') return [];
+      return window.getPackagedRuntimeErrorLog();
+    });
+    expect(beforeReload.length).toBeGreaterThan(0);
+    expect(beforeReload.some((entry) => entry && (entry.event === 'export.save.failed' || entry.event === 'export.modal.failed'))).toBe(true);
+
+    await page.evaluate(() => {
+      if (window.__runtimeLogProbe && typeof window.__runtimeLogProbe.restore === 'function') {
+        window.__runtimeLogProbe.restore();
+      }
+    });
+
+    await page.reload();
+
+    const afterReload = await page.evaluate(() => {
+      if (typeof window.getPackagedRuntimeErrorLog !== 'function') return [];
+      return window.getPackagedRuntimeErrorLog();
+    });
+    expect(afterReload.length).toBeGreaterThan(0);
+    expect(afterReload.some((entry) => entry && (entry.event === 'export.save.failed' || entry.event === 'export.modal.failed'))).toBe(true);
+  });
+
   test('pattern library import rename conflict prompt can apply imported rename', async ({ page }) => {
     await suppressStartupOnboarding(page);
     await page.goto('/stitchlab.html');

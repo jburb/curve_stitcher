@@ -4,10 +4,10 @@
   "version": "0.1.0",
   "identifier": "com.stitchlab.app",
   "build": {
-    "frontendDist": "..",
+    "frontendDist": "../.tauri-dist",
     "devUrl": "http://127.0.0.1:4173/stitchlab.html",
     "beforeDevCommand": "python3 -m http.server 4173 --bind 127.0.0.1",
-    "beforeBuildCommand": "npm run build:web"
+    "beforeBuildCommand": "npm run prepare:tauri:dist && npm run build:web"
   },
   "app": {
     "windows": [

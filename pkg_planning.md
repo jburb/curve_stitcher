@@ -514,3 +514,52 @@ Run these at the end of each phase where applicable:
 2. Implement mobile-specific file/share behavior in `platformServices`.
 3. Re-run PDF and lifecycle validation with mobile webview constraints.
 4. Validate foreground/background interruption handling for narration/audio.
+
+## Execution Progress Notes (2026-12-30)
+
+### Completed so far
+
+1. Phase 1 complete:
+- Added `platformServices` adapter with runtime detection and consistent success/cancel/error result shapes.
+- Added unit coverage for adapter contract behavior.
+
+2. Phase 2 complete:
+- Routed export save flows and pattern library import/export file I/O through `platformServices`.
+- Preserved browser fallback for web runtime.
+- Kept existing generation/domain logic in place and validated with targeted Playwright regressions.
+
+3. Phase 3 complete:
+- Added runtime-aware PDF load candidate resolution and fallback behavior in sewing cards PDF viewer.
+- Extended diagnostics with runtime kind, resolved paths, load attempts, and first-render timing.
+- Added sewing cards diagnostics regression coverage.
+
+4. Phase 4 complete:
+- Added startup splash lifecycle policy (`always`/`disabled`) and persisted last-pattern restore support.
+- Added startup splash regression coverage for disable persistence and load-last-pattern flow.
+
+5. Phase 5 complete:
+- Added packaged-runtime error telemetry ring buffer in localStorage.
+- Hooked export, pattern library import/export, URL hydration, and sewing cards PDF failures into telemetry capture.
+- Added data-loop integrity and telemetry persistence regression coverage.
+
+6. Phase 6 first pass complete (Linux unsigned smoke focus):
+- Added Linux CI smoke workflow (`.github/workflows/tauri-desktop-smoke.yml`) that builds unsigned `.deb` artifacts and uploads them.
+- Added package-content guard to fail CI if Playwright/test artifact folders are found in bundled output.
+- Switched Tauri build to a generated `.tauri-dist/` frontend snapshot (via `scripts/prepare-tauri-dist.mjs`) to keep packaged output scoped to runtime assets.
+- Updated README with desktop build/run paths and smoke-test instructions.
+
+### Remaining work for Phase 6 hardening
+
+1. Add macOS and Windows smoke build jobs.
+2. Introduce signing/notarization pipelines and secrets management:
+- macOS code signing + notarization
+- Windows signing
+
+3. Add release checklist details per platform:
+- install verification
+- update/upgrade path checks
+- artifact naming/versioning conventions
+
+4. Expand CI artifact validation:
+- include non-deb targets as they are enabled
+- optionally add runtime launch smoke check per produced artifact type.

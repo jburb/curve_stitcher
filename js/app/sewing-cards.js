@@ -454,6 +454,15 @@ function logSewingPdfDebug(eventName, payload) {
   console.log('[sewing-pdf]', eventName, payload || {});
 }
 
+function recordSewingPdfRuntimeError(eventName, details) {
+  if (typeof window.recordPackagedRuntimeError !== 'function') return;
+  try {
+    window.recordPackagedRuntimeError(eventName, details || {});
+  } catch (error) {
+    // Keep sewing cards behavior resilient when diagnostics logging fails.
+  }
+}
+
 function ensurePdfJsConfigured(options) {
   options = options || {};
   var runtime = window ? (window.pdfjsLib || window['pdfjs-dist/build/pdf']) : null;
@@ -600,6 +609,12 @@ function loadSewingPdfDocument() {
         record.error = message;
         record.finishedAt = new Date().toISOString();
         sewingCardsViewerState.pdfLastError = message;
+        recordSewingPdfRuntimeError('sewing-pdf.load-attempt.failed', {
+          index: record.index,
+          workerSrc: attempt.disableWorker ? '(disabled)' : attempt.workerSrc,
+          documentPath: attempt.documentPath,
+          error: message
+        });
         logSewingPdfDebug('pdf-load-attempt-error', {
           index: record.index,
           workerSrc: attempt.disableWorker ? '(disabled)' : attempt.workerSrc,
@@ -615,6 +630,13 @@ function loadSewingPdfDocument() {
     var message = error && error.message ? String(error.message) : 'unknown';
     sewingCardsViewerState.pdfLastError = message;
     setSewingPdfUnavailableState(SEWING_CARDS_PDF_FALLBACK_LABEL);
+    recordSewingPdfRuntimeError('sewing-pdf.load.failed', {
+      runtimeKind: sewingCardsViewerState.pdfRuntimeKind || 'web',
+      page: sewingCardsViewerState.pdfPage,
+      resolvedDocumentPath: sewingCardsViewerState.pdfResolvedDocumentPath || '',
+      resolvedWorkerSrc: sewingCardsViewerState.pdfResolvedWorkerSrc || '',
+      error: message
+    });
     logSewingPdfDebug('pdf-load-error', {
       message: message,
       runtime: sewingCardsViewerState.pdfRuntimeKind
@@ -649,6 +671,11 @@ function setSewingPdfUnavailableState(message) {
   if (sewingPdfNextBtn) {
     sewingPdfNextBtn.disabled = true;
   }
+  recordSewingPdfRuntimeError('sewing-pdf.unavailable', {
+    runtimeKind: sewingCardsViewerState.pdfRuntimeKind || 'web',
+    page: sewingCardsViewerState.pdfPage,
+    message: sewingCardsViewerState.pdfLastError || String(message || '')
+  });
 }
 
 function updateSewingPdfLabel() {
@@ -760,6 +787,12 @@ function renderSewingPdfPage(pageNumber, sequence, source) {
             source: source
           });
         } else {
+          recordSewingPdfRuntimeError('sewing-pdf.render.failed', {
+            runtimeKind: sewingCardsViewerState.pdfRuntimeKind || 'web',
+            page: safePage,
+            source: source,
+            error: message
+          });
           logSewingPdfDebug('pdf-render-error', {
             sequence: sequence,
             page: safePage,

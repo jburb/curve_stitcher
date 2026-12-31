@@ -2,5 +2,6 @@ node_modules/
 playwright-report/
 test-results/
 /localStorage.json
+.tauri-dist/
 assets/audio/narration/voices/*.onnx
 assets/audio/narration/voices/*.onnx.json

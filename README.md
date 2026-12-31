@@ -197,12 +197,24 @@ Commands:
 	- starts a local static server at `http://127.0.0.1:4173`
 	- launches StitchLab in a Tauri desktop window
 - `npm run tauri:build`
-	- builds desktop artifacts using the static frontend in this repo
+	- builds desktop artifacts using a generated frontend dist snapshot (`.tauri-dist/`)
+- `npm run tauri:build -- --bundles deb`
+	- Linux unsigned smoke artifact build (Debian package)
 
 Notes:
 - No frontend bundling step is required for this app currently (`npm run build:web` is a no-op helper used by Tauri build hooks).
+- `npm run prepare:tauri:dist` copies required static frontend assets into `.tauri-dist/` and excludes test/report folders from packaged output.
 - Tauri desktop permissions currently include core + dialog + filesystem defaults (`src-tauri/capabilities/default.json`).
 - Sewing cards PDF runtime diagnostics can be inspected with `window.getSewingPdfDiagnosticsSnapshot()` in DevTools.
+- Packaged-runtime error diagnostics are stored in `localStorage` key `stitchlab.packagedRuntimeErrors.v1` and can be inspected with `window.getPackagedRuntimeErrorLog()`.
+
+Build output and initial desktop test:
+- Binary path (Linux): `src-tauri/target/release/app`
+- Debian bundle path: `src-tauri/target/release/bundle/deb/*.deb`
+- Quick smoke run:
+	1. `npm run tauri:build -- --bundles deb`
+	2. Launch `src-tauri/target/release/app`
+	3. Verify startup splash flow, export modal save, pattern library import/export, and sewing cards PDF navigation.
 
 ### What's New GIF Generation (Repeatable)
 

@@ -138,6 +138,16 @@ function applyStateFromCurrentUrl(options) {
     updateMusicPlaybackState();
     });
   } catch (error) {
+    if (typeof window.recordPackagedRuntimeError === 'function') {
+      try {
+        window.recordPackagedRuntimeError('url-state.hydration.failed', {
+          error: error && error.message ? String(error.message) : 'URL state hydration failed.',
+          search: String(window.location && window.location.search || '')
+        });
+      } catch (diagnosticsError) {
+        // Keep hydration flow resilient when diagnostics logging fails.
+      }
+    }
     console.error('URL state hydration failed:', error);
   }
 
@@ -152,6 +162,79 @@ function hasUrlStateParams() {
   if (hasUrlStateKey(params, 'version') || hasUrlStateKey(params, 'experienceId')) return true;
   // Backward/partial URLs should still be treated as explicit state.
   return params.toString().length > 0;
+}
+
+var PACKAGED_RUNTIME_ERROR_LOG_STORAGE_KEY = 'stitchlab.packagedRuntimeErrors.v1';
+var PACKAGED_RUNTIME_ERROR_LOG_LIMIT = 60;
+
+function readPackagedRuntimeErrorLog() {
+  if (!appStateStorage || typeof appStateStorage.getItem !== 'function') return [];
+  var raw = appStateStorage.getItem(PACKAGED_RUNTIME_ERROR_LOG_STORAGE_KEY);
+  if (!raw) return [];
+  try {
+    var parsed = JSON.parse(String(raw));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (error) {
+    return [];
+  }
+}
+
+function writePackagedRuntimeErrorLog(entries) {
+  if (!appStateStorage || typeof appStateStorage.setItem !== 'function') return;
+  appStateStorage.setItem(PACKAGED_RUNTIME_ERROR_LOG_STORAGE_KEY, JSON.stringify(entries || []));
+}
+
+function resolveRuntimeInfoForDiagnostics() {
+  if (window.platformServices && typeof window.platformServices.getRuntimeInfo === 'function') {
+    try {
+      return window.platformServices.getRuntimeInfo();
+    } catch (error) {
+      // Fall through to web defaults.
+    }
+  }
+  return {
+    kind: 'web',
+    isTauri: false,
+    isMobile: false,
+    isDesktop: true
+  };
+}
+
+function recordPackagedRuntimeError(eventName, payload) {
+  var runtimeInfo = resolveRuntimeInfoForDiagnostics();
+  var safeEventName = String(eventName || 'runtime.error').trim() || 'runtime.error';
+  var details = payload && typeof payload === 'object' ? payload : {};
+  var errorText = details.error || details.message || '';
+  var entry = {
+    timestamp: new Date().toISOString(),
+    event: safeEventName,
+    runtime: String(runtimeInfo.kind || 'web'),
+    isNativeShell: !!(runtimeInfo && runtimeInfo.isTauri),
+    error: String(errorText || ''),
+    details: details
+  };
+
+  var logEntries = readPackagedRuntimeErrorLog();
+  logEntries.push(entry);
+  if (logEntries.length > PACKAGED_RUNTIME_ERROR_LOG_LIMIT) {
+    logEntries.splice(0, logEntries.length - PACKAGED_RUNTIME_ERROR_LOG_LIMIT);
+  }
+  writePackagedRuntimeErrorLog(logEntries);
+  return entry;
+}
+
+function getPackagedRuntimeErrorLog() {
+  return readPackagedRuntimeErrorLog();
+}
+
+function clearPackagedRuntimeErrorLog() {
+  writePackagedRuntimeErrorLog([]);
+}
+
+if (window) {
+  window.recordPackagedRuntimeError = recordPackagedRuntimeError;
+  window.getPackagedRuntimeErrorLog = getPackagedRuntimeErrorLog;
+  window.clearPackagedRuntimeErrorLog = clearPackagedRuntimeErrorLog;
 }
 
 var magicThreadColors = ['#ff595e', '#ffca3a', '#8ac926', '#1982c4', '#6a4c93', '#f15bb5'];

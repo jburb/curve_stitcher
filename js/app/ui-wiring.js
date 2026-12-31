@@ -1131,6 +1131,15 @@ if (patternDetailViewExportBtn) {
   });
 }
 
+function recordUiRuntimeError(eventName, details) {
+  if (typeof window.recordPackagedRuntimeError !== 'function') return;
+  try {
+    window.recordPackagedRuntimeError(eventName, details || {});
+  } catch (error) {
+    // Keep UI flows resilient when diagnostics logging fails.
+  }
+}
+
 if (patternDetailExportJsonBtn) {
   patternDetailExportJsonBtn.addEventListener('click', async () => {
     if (typeof getPatternLibraryDetailPatternId !== 'function' || typeof getPatternRecordById !== 'function' || typeof exportSinglePatternToJsonFile !== 'function') return;
@@ -1140,6 +1149,10 @@ if (patternDetailExportJsonBtn) {
     try {
       await exportSinglePatternToJsonFile(record.id);
     } catch (error) {
+      recordUiRuntimeError('pattern-library.export.single.failed', {
+        patternId: record.id,
+        error: error && error.message ? String(error.message) : 'Pattern export failed.'
+      });
       alert((error && error.message) ? error.message : 'Pattern export failed.');
     }
   });
@@ -1250,6 +1263,9 @@ if (patternLibraryExportBtn) {
     try {
       await exportPatternLibraryToJsonFile();
     } catch (error) {
+      recordUiRuntimeError('pattern-library.export.library.failed', {
+        error: error && error.message ? String(error.message) : 'Library export failed.'
+      });
       alert((error && error.message) ? error.message : 'Library export failed.');
     }
   });
@@ -1350,6 +1366,10 @@ if (patternLibraryImportBtn || patternLibraryImportPatternBtn) {
       var summary = label + ' Added: ' + String(result && result.importedCount || 0) + ', updated: ' + String(result && result.updatedCount || 0) + ', skipped: ' + String(result && result.skippedCount || 0) + '.';
       alert(summary);
     } catch (error) {
+      recordUiRuntimeError('pattern-library.import.failed', {
+        mode: mode,
+        error: error && error.message ? String(error.message) : 'Library import failed.'
+      });
       var fallbackLabel = mode === 'single' ? 'Pattern import failed.' : 'Library import failed.';
       alert((error && error.message) ? error.message : fallbackLabel);
     }

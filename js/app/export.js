@@ -198,6 +198,13 @@ async function runExportFromModalSelection() {
       await downloadExportZipBundle(baseName, options);
     }
   } catch (error) {
+    recordExportRuntimeError('export.modal.failed', {
+      baseName: baseName,
+      includeGuide: !!options.includeGuide,
+      includePreview: !!options.includePreview,
+      includeThreads: !!options.includeThreads,
+      error: error && error.message ? String(error.message) : 'unknown'
+    });
     console.error('Export failed:', error);
     alert('Export failed. Please try again.');
   }
@@ -275,6 +282,12 @@ async function runKidFriendlySaveSelection(mode, options) {
 
     await exportFromActiveContext(baseName, exportOptions);
   } catch (error) {
+    recordExportRuntimeError('export.kid-save.failed', {
+      mode: normalizedMode,
+      patternUrl: targetPatternUrl,
+      baseName: baseName,
+      error: error && error.message ? String(error.message) : 'unknown'
+    });
     console.error('Kid save failed:', error);
     alert('Save failed. Please try again.');
   }
@@ -397,6 +410,15 @@ function triggerBlobDownload(blob, fileName) {
   }, 0);
 }
 
+function recordExportRuntimeError(eventName, details) {
+  if (typeof window.recordPackagedRuntimeError !== 'function') return;
+  try {
+    window.recordPackagedRuntimeError(eventName, details || {});
+  } catch (error) {
+    // Keep export flow resilient when diagnostics logging fails.
+  }
+}
+
 async function saveExportBlob(blob, fileName, mimeType) {
   if (window.platformServices && typeof window.platformServices.saveFile === 'function') {
     var saveResult = await window.platformServices.saveFile({
@@ -408,6 +430,12 @@ async function saveExportBlob(blob, fileName, mimeType) {
       return false;
     }
     if (!saveResult || saveResult.status !== 'success') {
+      recordExportRuntimeError('export.save.failed', {
+        fileName: fileName,
+        mimeType: mimeType || (blob && blob.type) || 'application/octet-stream',
+        status: saveResult && saveResult.status ? String(saveResult.status) : 'unknown',
+        error: saveResult && saveResult.error ? String(saveResult.error) : 'File save failed.'
+      });
       throw new Error(saveResult && saveResult.error ? String(saveResult.error) : 'File save failed.');
     }
     return true;
