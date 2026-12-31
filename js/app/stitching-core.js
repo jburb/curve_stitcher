@@ -6,14 +6,38 @@ function redrawForPathChange() {
   scheduleUrlStateSync(false);
 }
 
+function keepTextInsideCanvasBounds(textItem, edgePadding) {
+  if (!textItem || !textItem.bounds) return;
+  var margin = isFinite(edgePadding) ? edgePadding : 0;
+  var bounds = textItem.bounds;
+  var deltaX = 0;
+  var deltaY = 0;
+  if (bounds.left < margin) {
+    deltaX = margin - bounds.left;
+  } else if (bounds.right > view.size.width - margin) {
+    deltaX = (view.size.width - margin) - bounds.right;
+  }
+  if (bounds.top < margin) {
+    deltaY = margin - bounds.top;
+  } else if (bounds.bottom > view.size.height - margin) {
+    deltaY = (view.size.height - margin) - bounds.bottom;
+  }
+  if (deltaX || deltaY) {
+    textItem.position = textItem.position.add(new Point(deltaX, deltaY));
+  }
+}
+
 function drawAnimatedSegments(thread, segments, segmentCount) {
   if (!segments || !segments.length || segmentCount <= 0) return;
   var maxSegments = Math.min(segmentCount, segments.length);
+  var renderedWidth = getRenderedThreadStrokeWidth(thread.width);
   for (var i = 0; i < maxSegments; i++) {
     var parts = getThreadSegmentDrawParts(thread, segments[i]);
     for (var p = 0; p < parts.length; p++) {
       var seg = new Path();
-      seg.strokeWidth = thread.width;
+      seg.strokeWidth = renderedWidth;
+      seg.strokeCap = 'round';
+      seg.strokeJoin = 'round';
       if (thread.color === 'rainbow') {
         seg.strokeColor = rainbowColor(i / Math.max(1, segments.length));
       } else {
@@ -47,7 +71,10 @@ function drawAnimatedSegmentProgress(thread, segments, segmentIndex, progress) {
   var currentPoint = startPoint.add(endPoint.subtract(startPoint).multiply(eased));
 
   var seg = new Path();
-  seg.strokeWidth = thread.width;
+  var renderedWidth = getRenderedThreadStrokeWidth(thread.width);
+  seg.strokeWidth = renderedWidth;
+  seg.strokeCap = 'round';
+  seg.strokeJoin = 'round';
 
   if (thread.color === 'rainbow') {
     seg.strokeColor = rainbowColor(segmentIndex / Math.max(1, segments.length));
@@ -59,7 +86,7 @@ function drawAnimatedSegmentProgress(thread, segments, segmentIndex, progress) {
   seg.add(currentPoint);
 
   if (p < 1) {
-    var pullHead = new Path.Circle(currentPoint, Math.max(1.8, thread.width * 0.7));
+    var pullHead = new Path.Circle(currentPoint, Math.max(1.8, renderedWidth * 0.7));
     pullHead.fillColor = seg.strokeColor;
     pullHead.opacity = 0.88;
   }
@@ -111,12 +138,15 @@ function drawSegmentSettleAccent(settle) {
 
   var settleLine = new Path();
   settleLine.strokeColor = color;
-  settleLine.strokeWidth = Math.max(1, thread.width * (0.75 + 0.35 * ratio));
+  var renderedWidth = getRenderedThreadStrokeWidth(thread.width);
+  settleLine.strokeWidth = Math.max(1, renderedWidth * (0.75 + 0.35 * ratio));
+  settleLine.strokeCap = 'round';
+  settleLine.strokeJoin = 'round';
   settleLine.opacity = 0.65 * ratio;
   settleLine.add(endPoint);
   settleLine.add(overshootPoint);
 
-  var settleHead = new Path.Circle(overshootPoint, Math.max(1.4, thread.width * 0.55));
+  var settleHead = new Path.Circle(overshootPoint, Math.max(1.4, renderedWidth * 0.55));
   settleHead.fillColor = color;
   settleHead.opacity = 0.7 * ratio;
 }
@@ -206,6 +236,58 @@ function scheduleFitCanvasToStage() {
   });
 }
 
+function shouldForceHiDpiCanvasRendering() {
+  try {
+    if (window.platformServices && typeof window.platformServices.getRuntimeInfo === 'function') {
+      var runtimeInfo = window.platformServices.getRuntimeInfo();
+      return !!(runtimeInfo && runtimeInfo.isTauri);
+    }
+  } catch (_error) {
+    // Fall through to protocol/global checks.
+  }
+  try {
+    if (window.__TAURI__ || window.__TAURI_INTERNALS__) return true;
+    return String(window.location && window.location.protocol || '').toLowerCase() === 'tauri:';
+  } catch (_error) {
+    return false;
+  }
+}
+
+function ensureCanvasRenderQuality() {
+  if (!view) return;
+  var ctx = view._context;
+  if (ctx) {
+    ctx.imageSmoothingEnabled = true;
+    if ('imageSmoothingQuality' in ctx) {
+      ctx.imageSmoothingQuality = 'high';
+    }
+  }
+
+  if (!shouldForceHiDpiCanvasRendering()) return;
+
+  var desiredRatio = window && window.devicePixelRatio ? Number(window.devicePixelRatio) : 1;
+  if (!isFinite(desiredRatio) || desiredRatio <= 1) {
+    desiredRatio = 2;
+  }
+  desiredRatio = Math.max(1, Math.min(2, desiredRatio));
+
+  if (!isFinite(view._pixelRatio) || Math.abs(view._pixelRatio - desiredRatio) > 0.01) {
+    view._pixelRatio = desiredRatio;
+    if (typeof view.setViewSize === 'function' && view.viewSize) {
+      view.setViewSize(view.viewSize);
+    }
+  }
+}
+
+function getRenderedThreadStrokeWidth(rawWidth) {
+  var width = Number(rawWidth);
+  if (!isFinite(width) || width <= 0) width = 1;
+  if (shouldForceHiDpiCanvasRendering()) {
+    return Math.max(2.2, width * 1.08);
+  }
+  return width;
+}
+
 function fitCanvasToStage() {
   var stageHost = canvasStage.parentElement || canvasContainer;
   var containerRect = stageHost.getBoundingClientRect();
@@ -238,6 +320,8 @@ function fitCanvasToStage() {
   if (canvasStage.style.height !== pixelSize) {
     canvasStage.style.height = pixelSize;
   }
+
+  ensureCanvasRenderQuality();
 
   if (view.viewSize.width === size && view.viewSize.height === size) {
     if (!project.activeLayer.children.length) {
@@ -1096,12 +1180,15 @@ function getThreadSegmentDrawParts(thread, segment) {
 
 function drawThread(thread) {
   var segments = computeSegments(thread);
+  var renderedWidth = getRenderedThreadStrokeWidth(thread.width);
 
   for (var i = 0; i < segments.length; i++) {
     var parts = getThreadSegmentDrawParts(thread, segments[i]);
     for (var p = 0; p < parts.length; p++) {
       var seg = new Path();
-      seg.strokeWidth = thread.width;
+      seg.strokeWidth = renderedWidth;
+      seg.strokeCap = 'round';
+      seg.strokeJoin = 'round';
 
       if (thread.color === 'rainbow') {
         seg.strokeColor = rainbowColor(i / Math.max(1, segments.length));
@@ -1198,6 +1285,7 @@ function drawHoles() {
     for (var k = 0; k < ringLabels.length; k++) {
       if (!ringLabels[k]) continue;
       ringLabels[k].position = ringPoints[k].add(ringOutward[k].multiply(sharedOffset));
+      keepTextInsideCanvasBounds(ringLabels[k], 4);
       holeNumberLabelsByIndex[indexOffset + k] = ringLabels[k];
     }
   }
