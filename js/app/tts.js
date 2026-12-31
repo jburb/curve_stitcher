@@ -41,8 +41,26 @@
       .trim();
   }
 
+  function isTauriRuntime() {
+    try {
+      if (global.platformServices && typeof global.platformServices.getRuntimeInfo === 'function') {
+        var runtimeInfo = global.platformServices.getRuntimeInfo();
+        return !!(runtimeInfo && runtimeInfo.isTauri);
+      }
+    } catch (_error) {
+      // Fall through to protocol/global checks.
+    }
+
+    try {
+      if (global.__TAURI__ || global.__TAURI_INTERNALS__) return true;
+      return String(global.location && global.location.protocol || '').toLowerCase() === 'tauri:';
+    } catch (_error) {
+      return false;
+    }
+  }
+
   function getNarrationBridge() {
-    var prefersSpeechForTauri = !!global.__TAURI__ && hasWebSpeechSupport();
+    var prefersSpeechForTauri = isTauriRuntime() && hasWebSpeechSupport();
     if (prefersSpeechForTauri) {
       return null;
     }

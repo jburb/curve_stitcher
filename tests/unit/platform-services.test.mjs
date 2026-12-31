@@ -82,7 +82,11 @@ function createWindowStub(options = {}) {
   const listeners = {};
   return {
     navigator: { userAgent: options.userAgent || 'unit-test-agent' },
+    location: {
+      protocol: options.locationProtocol || 'https:'
+    },
     __TAURI__: options.tauri || undefined,
+    __TAURI_INTERNALS__: options.tauriInternals || undefined,
     addEventListener(eventName, handler) {
       listeners[eventName] = listeners[eventName] || [];
       listeners[eventName].push(handler);
@@ -273,4 +277,16 @@ test('getRuntimeInfo resolves tauri-mobile placeholder classification', () => {
   assert.equal(runtimeInfo.isTauri, true);
   assert.equal(runtimeInfo.isMobile, true);
   assert.equal(runtimeInfo.isDesktop, false);
+});
+
+test('getRuntimeInfo detects tauri protocol without global __TAURI__ object', () => {
+  const { platformServices } = loadPlatformServices({
+    locationProtocol: 'tauri:'
+  });
+
+  const runtimeInfo = platformServices.getRuntimeInfo();
+  assert.equal(runtimeInfo.kind, 'tauri-desktop');
+  assert.equal(runtimeInfo.isTauri, true);
+  assert.equal(runtimeInfo.isMobile, false);
+  assert.equal(runtimeInfo.isDesktop, true);
 });

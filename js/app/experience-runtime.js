@@ -295,6 +295,35 @@ function shouldUseRuntimeAudioBlobFallback() {
   return !!(runtimeInfo && runtimeInfo.isTauri);
 }
 
+function retryPlaybackWithRuntimeAudioBlob(audioElement, diagnosticTag) {
+  if (!audioElement || !shouldUseRuntimeAudioBlobFallback()) return;
+  var sourcePath = String(audioElement.getAttribute('data-audio-source-path') || '').trim();
+  if (!sourcePath) return;
+  resolveRuntimeAudioBlobUrl(sourcePath).then(function(blobUrl) {
+    if (!blobUrl) return;
+    if (String(audioElement.getAttribute('data-audio-source-path') || '') !== sourcePath) return;
+    audioElement.src = blobUrl;
+    audioElement.setAttribute('data-runtime-audio-fallback-applied', '1');
+    audioElement.load();
+    var playRequest = audioElement.play();
+    if (playRequest && typeof playRequest.catch === 'function') {
+      playRequest.catch(function(error) {
+        recordPackagedRuntimeError('audio.playback.retry.failed', {
+          tag: diagnosticTag,
+          path: sourcePath,
+          error: error && error.message ? String(error.message) : 'Audio retry failed.'
+        });
+      });
+    }
+  }).catch(function(error) {
+    recordPackagedRuntimeError('audio.playback.retry.prepare.failed', {
+      tag: diagnosticTag,
+      path: sourcePath,
+      error: error && error.message ? String(error.message) : 'Audio retry prep failed.'
+    });
+  });
+}
+
 function resolveRuntimeAudioBlobUrl(audioPath) {
   var normalizedPath = String(audioPath || '').trim();
   if (!normalizedPath) return Promise.resolve('');
@@ -303,35 +332,6 @@ function resolveRuntimeAudioBlobUrl(audioPath) {
   }
   if (runtimeAudioBlobLoadPromisesByPath[normalizedPath]) {
     return runtimeAudioBlobLoadPromisesByPath[normalizedPath];
-  }
-
-  function retryPlaybackWithRuntimeAudioBlob(audioElement, diagnosticTag) {
-    if (!audioElement || !shouldUseRuntimeAudioBlobFallback()) return;
-    var sourcePath = String(audioElement.getAttribute('data-audio-source-path') || '').trim();
-    if (!sourcePath) return;
-    resolveRuntimeAudioBlobUrl(sourcePath).then(function(blobUrl) {
-      if (!blobUrl) return;
-      if (String(audioElement.getAttribute('data-audio-source-path') || '') !== sourcePath) return;
-      audioElement.src = blobUrl;
-      audioElement.setAttribute('data-runtime-audio-fallback-applied', '1');
-      audioElement.load();
-      var playRequest = audioElement.play();
-      if (playRequest && typeof playRequest.catch === 'function') {
-        playRequest.catch(function(error) {
-          recordPackagedRuntimeError('audio.playback.retry.failed', {
-            tag: diagnosticTag,
-            path: sourcePath,
-            error: error && error.message ? String(error.message) : 'Audio retry failed.'
-          });
-        });
-      }
-    }).catch(function(error) {
-      recordPackagedRuntimeError('audio.playback.retry.prepare.failed', {
-        tag: diagnosticTag,
-        path: sourcePath,
-        error: error && error.message ? String(error.message) : 'Audio retry prep failed.'
-      });
-    });
   }
 
   runtimeAudioBlobLoadPromisesByPath[normalizedPath] = fetch(normalizedPath, { cache: 'force-cache' })
@@ -426,6 +426,55 @@ function attachRuntimeAudioFallback(audioElement, diagnosticTag) {
         error: error && error.message ? String(error.message) : 'Audio fallback failed.'
       });
     });
+  });
+}
+
+function playAudioElementWithRuntimeFallback(audioElement, diagnosticTag) {
+  if (!audioElement || typeof audioElement.play !== 'function') {
+    return Promise.resolve(false);
+  }
+
+  function attemptPlayback() {
+    var playRequest = audioElement.play();
+    if (!playRequest || typeof playRequest.then !== 'function') {
+      return Promise.resolve(true);
+    }
+
+    return playRequest.then(function() {
+      return true;
+    }).catch(function(error) {
+      if (error && (error.name === 'NotSupportedError' || error.name === 'AbortError')) {
+        retryPlaybackWithRuntimeAudioBlob(audioElement, diagnosticTag);
+      }
+      throw error;
+    });
+  }
+
+  if (!shouldUseRuntimeAudioBlobFallback()) {
+    return attemptPlayback();
+  }
+
+  var sourcePath = String(audioElement.getAttribute('data-audio-source-path') || '').trim();
+  var alreadyAppliedFallback = String(audioElement.getAttribute('data-runtime-audio-fallback-applied') || '') === '1';
+
+  if (!sourcePath || alreadyAppliedFallback) {
+    return attemptPlayback();
+  }
+
+  return resolveRuntimeAudioBlobUrl(sourcePath).then(function(blobUrl) {
+    if (!blobUrl) return;
+    if (String(audioElement.getAttribute('data-audio-source-path') || '') !== sourcePath) return;
+    audioElement.src = blobUrl;
+    audioElement.setAttribute('data-runtime-audio-fallback-applied', '1');
+    audioElement.load();
+  }).catch(function(error) {
+    recordPackagedRuntimeError('audio.playback.prep.failed', {
+      tag: diagnosticTag,
+      path: sourcePath,
+      error: error && error.message ? String(error.message) : 'Audio pre-playback fallback prep failed.'
+    });
+  }).then(function() {
+    return attemptPlayback();
   });
 }
 
@@ -712,11 +761,7 @@ function runParamlessStartupTailPreview(onComplete, options) {
     if (!startupTailPreviewInProgress || previewAudioStarted || isMusicMuted) return;
     hasMusicStartedSinceLoad = false;
     seekAudioToStartupPreviewOffset(joyAudio);
-    var request = joyAudio.play();
-    if (!request || typeof request.then !== 'function') {
-      return;
-    }
-    request.then(function() {
+    playAudioElementWithRuntimeFallback(joyAudio, 'startup-preview').then(function() {
       previewAudioStarted = true;
       previewPlaybackStartedAt = Date.now();
       console.debug('[StartupPreviewAudio] preview playback started', {
@@ -735,8 +780,6 @@ function runParamlessStartupTailPreview(onComplete, options) {
       if (errorName === 'NotAllowedError') {
         previewAutoplayBlocked = true;
         console.debug('[StartupPreviewAudio] autoplay blocked by browser policy; continuing startup preview animation without fanfare audio');
-      } else if (errorName === 'NotSupportedError' || errorName === 'AbortError') {
-        retryPlaybackWithRuntimeAudioBlob(joyAudio, 'startup-preview');
       }
     });
   }
@@ -1895,24 +1938,18 @@ function playMusicFromCurrentState() {
     joyAudio.currentTime = 0;
     hasMusicStartedSinceLoad = true;
   }
-  var playRequest = joyAudio.play();
-  if (playRequest && typeof playRequest.catch === 'function') {
-    playRequest.catch(function(error) {
-      // Ignore autoplay-policy rejections; the next user gesture will retry.
-      console.warn('[StartupPreviewAudio] play() rejected (likely autoplay policy until user gesture)', {
-        name: error && error.name,
-        message: error && error.message,
-        src: joyAudio && joyAudio.src,
-        isMuted: !!isMusicMuted,
-        hasMusicStartedSinceLoad: !!hasMusicStartedSinceLoad,
-        shouldMusicBePlaying: !!shouldMusicBePlaying(),
-        isStartupPreview: !!startupTailPreviewInProgress
-      });
-      if (error && (error.name === 'NotSupportedError' || error.name === 'AbortError')) {
-        retryPlaybackWithRuntimeAudioBlob(joyAudio, 'playback-main');
-      }
+  playAudioElementWithRuntimeFallback(joyAudio, 'playback-main').catch(function(error) {
+    // Ignore autoplay-policy rejections; the next user gesture will retry.
+    console.warn('[StartupPreviewAudio] play() rejected (likely autoplay policy until user gesture)', {
+      name: error && error.name,
+      message: error && error.message,
+      src: joyAudio && joyAudio.src,
+      isMuted: !!isMusicMuted,
+      hasMusicStartedSinceLoad: !!hasMusicStartedSinceLoad,
+      shouldMusicBePlaying: !!shouldMusicBePlaying(),
+      isStartupPreview: !!startupTailPreviewInProgress
     });
-  }
+  });
 }
 
 function updateMusicPlaybackState() {
@@ -1926,15 +1963,9 @@ function updateMusicPlaybackState() {
       }
       return;
     }
-    var ackPlay = acknowledgmentsAudio.play();
-    if (ackPlay && typeof ackPlay.catch === 'function') {
-      ackPlay.catch(function(error) {
-        // Ignore autoplay-policy rejections; the next user gesture will retry.
-        if (error && (error.name === 'NotSupportedError' || error.name === 'AbortError')) {
-          retryPlaybackWithRuntimeAudioBlob(acknowledgmentsAudio, 'acknowledgments-modal');
-        }
-      });
-    }
+    playAudioElementWithRuntimeFallback(acknowledgmentsAudio, 'acknowledgments-modal').catch(function() {
+      // Ignore autoplay-policy rejections; the next user gesture will retry.
+    });
     return;
   }
 

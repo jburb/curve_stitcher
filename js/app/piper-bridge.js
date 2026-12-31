@@ -31,7 +31,21 @@ const preparedClipUrlByHash = Object.create(null);
 const hashByText = Object.create(null);
 
 function shouldUseRuntimeBlobAudioFallback() {
-  return !!window.__TAURI__;
+  try {
+    if (window.platformServices && typeof window.platformServices.getRuntimeInfo === 'function') {
+      var runtimeInfo = window.platformServices.getRuntimeInfo();
+      return !!(runtimeInfo && runtimeInfo.isTauri);
+    }
+  } catch (_error) {
+    // Fall through to protocol/global checks.
+  }
+
+  try {
+    if (window.__TAURI__ || window.__TAURI_INTERNALS__) return true;
+    return String(window.location && window.location.protocol || '').toLowerCase() === 'tauri:';
+  } catch (_error) {
+    return false;
+  }
 }
 
 function isNarrationDebugEnabled() {

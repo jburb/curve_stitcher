@@ -1,6 +1,43 @@
 (function() {
+  function isTauriLocation() {
+    try {
+      var protocol = String(window && window.location && window.location.protocol || '').toLowerCase();
+      return protocol === 'tauri:';
+    } catch (_error) {
+      return false;
+    }
+  }
+
   function hasTauriRuntime() {
-    return !!(window && window.__TAURI__ && window.__TAURI__.core && typeof window.__TAURI__.core.invoke === 'function');
+    if (window && window.__TAURI__ && window.__TAURI__.core && typeof window.__TAURI__.core.invoke === 'function') {
+      return true;
+    }
+    if (window && window.__TAURI_INTERNALS__) {
+      return true;
+    }
+    return isTauriLocation();
+  }
+
+  function hasTauriSaveApis() {
+    var tauri = window && window.__TAURI__;
+    return !!(
+      tauri &&
+      tauri.dialog &&
+      typeof tauri.dialog.save === 'function' &&
+      tauri.fs &&
+      typeof tauri.fs.writeFile === 'function'
+    );
+  }
+
+  function hasTauriOpenApis() {
+    var tauri = window && window.__TAURI__;
+    return !!(
+      tauri &&
+      tauri.dialog &&
+      typeof tauri.dialog.open === 'function' &&
+      tauri.fs &&
+      typeof tauri.fs.readFile === 'function'
+    );
   }
 
   function isLikelyMobileUserAgent() {
@@ -247,7 +284,7 @@
   async function saveFile(options) {
     var runtime = resolveRuntimeKind();
     try {
-      if (runtime === 'tauri-desktop' || runtime === 'tauri-mobile') {
+      if ((runtime === 'tauri-desktop' || runtime === 'tauri-mobile') && hasTauriSaveApis()) {
         return await saveFileWithTauri(options || {});
       }
       return await saveFileWithBrowserDownload(options || {});
@@ -259,7 +296,7 @@
   async function openFile(options) {
     var runtime = resolveRuntimeKind();
     try {
-      if (runtime === 'tauri-desktop' || runtime === 'tauri-mobile') {
+      if ((runtime === 'tauri-desktop' || runtime === 'tauri-mobile') && hasTauriOpenApis()) {
         return await openFileWithTauri(options || {});
       }
       return await openFileWithBrowserInput(options || {});
