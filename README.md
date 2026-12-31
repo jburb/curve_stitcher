@@ -170,6 +170,14 @@ Optional:
 - Headed run: `npm run test:e2e:headed`
 - Interactive UI mode: `npm run test:e2e:ui`
 
+### Startup splash policy and last-pattern restore
+
+- Startup splash preference is stored in `localStorage` key `stitchlab.startupSplashPolicy.v1`.
+- `splashMode` supports:
+  - `always`: show startup splash each app launch.
+  - `disabled`: skip startup splash on launch.
+- The same key persists `lastOpenedPatternRef` and `lastOpenedAt` for splash "Load last pattern" restore.
+
 ## Tauri Desktop (Phase 0)
 
 This repo now includes a Tauri v2 shell under `src-tauri/` for desktop packaging work.
@@ -194,6 +202,7 @@ Commands:
 Notes:
 - No frontend bundling step is required for this app currently (`npm run build:web` is a no-op helper used by Tauri build hooks).
 - Tauri desktop permissions currently include core + dialog + filesystem defaults (`src-tauri/capabilities/default.json`).
+- Sewing cards PDF runtime diagnostics can be inspected with `window.getSewingPdfDiagnosticsSnapshot()` in DevTools.
 
 ### What's New GIF Generation (Repeatable)
 

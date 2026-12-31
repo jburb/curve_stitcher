@@ -693,6 +693,58 @@ test.describe('StitchLab regressions', () => {
     await expect(page.locator('#onboarding-tour')).toBeVisible({ timeout: 12000 });
   });
 
+  test('startup splash disable option persists and skips future startup splash', async ({ page }) => {
+    await page.addInitScript(() => {
+      window.__STITCHLAB_FORCE_SPLASH_FOR_TESTS__ = true;
+      if (!window.sessionStorage.getItem('stitchlab.splashPolicyTest.seeded')) {
+        window.localStorage.removeItem('stitchlab.startupSplashPolicy.v1');
+        window.sessionStorage.setItem('stitchlab.splashPolicyTest.seeded', '1');
+      }
+    });
+
+    await page.goto('/stitchlab.html');
+    await expect(page.locator('#startup-splash')).toBeVisible();
+
+    await page.locator('#startup-splash-disable-future').check();
+    await page.locator('#startup-splash-continue').click();
+    await expect(page.locator('#startup-splash')).toBeHidden({ timeout: 10000 });
+
+    await page.reload();
+    await expect(page.locator('#startup-splash')).toBeHidden();
+
+    const policy = await page.evaluate(() => {
+      try {
+        return JSON.parse(window.localStorage.getItem('stitchlab.startupSplashPolicy.v1') || '{}');
+      } catch (error) {
+        return null;
+      }
+    });
+    expect(policy && policy.splashMode).toBe('disabled');
+  });
+
+  test('startup splash can load last opened pattern state', async ({ page }) => {
+    await page.addInitScript(() => {
+      window.__STITCHLAB_FORCE_SPLASH_FOR_TESTS__ = true;
+      window.localStorage.setItem('stitchlab.startupSplashPolicy.v1', JSON.stringify({
+        splashMode: 'always',
+        lastOpenedPatternRef: {
+          kind: 'url-state',
+          serializedPattern: '/stitchlab.html?version=2&experience=squarus&squarusOrder=5&squarusPieceCount=8'
+        },
+        lastOpenedAt: new Date().toISOString()
+      }));
+    });
+
+    await page.goto('/stitchlab.html');
+    await expect(page.locator('#startup-splash')).toBeVisible();
+    await expect(page.locator('#startup-splash-load-last-pattern')).toBeEnabled();
+
+    await page.locator('#startup-splash-load-last-pattern').click();
+    await expect(page.locator('#startup-splash')).toBeHidden({ timeout: 10000 });
+    await expect.poll(() => new URL(page.url()).searchParams.get('experience')).toBe('squarus');
+    await expect(page.locator('#squarus-piece-count')).toBeVisible();
+  });
+
   test('prebuilt narration playback succeeds when clip is available', async ({ page }) => {
     await page.addInitScript(() => {
       const originalPlay = HTMLMediaElement.prototype.play;
@@ -1369,6 +1421,46 @@ test.describe('StitchLab regressions', () => {
 
     await page.locator('#sewing-pdf-prev-btn').click();
     await expect(page.locator('#sewing-pdf-page-label')).toContainText('Page 36');
+  });
+
+  test('sewing cards PDF diagnostics include resolved runtime and first render timing', async ({ page }) => {
+    await suppressStartupOnboarding(page);
+    await page.goto('/stitchlab.html');
+
+    await page.locator('#experience-info-toggle').click();
+    await page.locator('#experience-sewing-cards-toggle').click();
+    await expect(page.locator('#sewing-cards-modal')).toHaveClass(/open/);
+
+    await expect.poll(() => {
+      return page.evaluate(() => {
+        if (typeof window.getSewingPdfDiagnosticsSnapshot !== 'function') return null;
+        var snapshot = window.getSewingPdfDiagnosticsSnapshot();
+        if (!snapshot) return null;
+        if (!snapshot.renderedPage) return null;
+        return {
+          renderedPage: Number(snapshot.renderedPage || 0),
+          totalPages: Number(snapshot.totalPages || 0),
+          runtimeKind: String(snapshot.runtimeKind || ''),
+          resolvedDocumentPath: String(snapshot.resolvedDocumentPath || ''),
+          resolvedWorkerSrc: String(snapshot.resolvedWorkerSrc || ''),
+          firstRenderMs: Number(snapshot.firstRenderMs || 0),
+          loadAttemptCount: Array.isArray(snapshot.loadAttempts) ? snapshot.loadAttempts.length : 0,
+          lastError: String(snapshot.lastError || '')
+        };
+      });
+    }).toMatchObject({
+      renderedPage: 34,
+      runtimeKind: 'web',
+      lastError: ''
+    });
+
+    const snapshot = await page.evaluate(() => window.getSewingPdfDiagnosticsSnapshot());
+    expect(snapshot.totalPages).toBeGreaterThan(0);
+    expect(snapshot.resolvedDocumentPath).not.toBe('');
+    expect(snapshot.resolvedWorkerSrc).not.toBe('');
+    expect(snapshot.firstRenderMs).toBeGreaterThan(0);
+    expect(snapshot.loadAttempts.length).toBeGreaterThan(0);
+    expect(snapshot.loadAttempts.some((attempt) => attempt && attempt.result === 'success')).toBe(true);
   });
 
   test('advanced pane stays open during thread-card interactions', async ({ page }) => {

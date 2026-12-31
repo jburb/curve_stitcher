@@ -1104,8 +1104,12 @@ function flushUrlStateSync() {
   var nextSearch = params.toString();
   var nextUrl = nextSearch ? (window.location.pathname + '?' + nextSearch) : window.location.pathname;
   var currentUrl = window.location.pathname + window.location.search;
-  if (nextUrl === currentUrl) return;
-  history.replaceState({ appStateVersion: APP_STATE_URL_VERSION }, '', nextUrl);
+  if (nextUrl !== currentUrl) {
+    history.replaceState({ appStateVersion: APP_STATE_URL_VERSION }, '', nextUrl);
+  }
+  if (typeof window !== 'undefined' && typeof window.maybePersistCurrentPatternAsLastOpened === 'function') {
+    window.maybePersistCurrentPatternAsLastOpened();
+  }
 }
 
 function scheduleUrlStateSync(immediate) {

@@ -2051,6 +2051,105 @@ if (animateBtn) {
   animateBtn.addEventListener('click', markOnboardingInteraction);
 }
 
+var STARTUP_SPLASH_POLICY_STORAGE_KEY = 'stitchlab.startupSplashPolicy.v1';
+
+function getDefaultStartupSplashPolicy() {
+  return {
+    splashMode: 'always',
+    lastOpenedPatternRef: null,
+    lastOpenedAt: ''
+  };
+}
+
+function normalizeStartupSplashMode(modeValue) {
+  var mode = String(modeValue || '').trim().toLowerCase();
+  return mode === 'disabled' ? 'disabled' : 'always';
+}
+
+function readStartupSplashPolicy() {
+  var fallback = getDefaultStartupSplashPolicy();
+  if (!appStateStorage || typeof appStateStorage.getItem !== 'function') {
+    return fallback;
+  }
+  var raw = appStateStorage.getItem(STARTUP_SPLASH_POLICY_STORAGE_KEY);
+  if (!raw) return fallback;
+  try {
+    var parsed = JSON.parse(String(raw));
+    var policy = getDefaultStartupSplashPolicy();
+    policy.splashMode = normalizeStartupSplashMode(parsed && parsed.splashMode);
+    if (parsed && parsed.lastOpenedPatternRef && typeof parsed.lastOpenedPatternRef === 'object') {
+      var serializedPattern = String(parsed.lastOpenedPatternRef.serializedPattern || '').trim();
+      if (serializedPattern) {
+        policy.lastOpenedPatternRef = {
+          id: String(parsed.lastOpenedPatternRef.id || ''),
+          kind: String(parsed.lastOpenedPatternRef.kind || 'url-state'),
+          serializedPattern: serializedPattern
+        };
+      }
+    }
+    policy.lastOpenedAt = String(parsed && parsed.lastOpenedAt || '');
+    return policy;
+  } catch (error) {
+    return fallback;
+  }
+}
+
+function writeStartupSplashPolicy(policy) {
+  if (!appStateStorage || typeof appStateStorage.setItem !== 'function') return;
+  var safePolicy = getDefaultStartupSplashPolicy();
+  safePolicy.splashMode = normalizeStartupSplashMode(policy && policy.splashMode);
+  if (policy && policy.lastOpenedPatternRef && typeof policy.lastOpenedPatternRef === 'object') {
+    var serializedPattern = String(policy.lastOpenedPatternRef.serializedPattern || '').trim();
+    if (serializedPattern) {
+      safePolicy.lastOpenedPatternRef = {
+        id: String(policy.lastOpenedPatternRef.id || ''),
+        kind: String(policy.lastOpenedPatternRef.kind || 'url-state'),
+        serializedPattern: serializedPattern
+      };
+    }
+  }
+  safePolicy.lastOpenedAt = String(policy && policy.lastOpenedAt || '');
+  appStateStorage.setItem(STARTUP_SPLASH_POLICY_STORAGE_KEY, JSON.stringify(safePolicy));
+}
+
+function persistStartupSplashMode(modeValue) {
+  var currentPolicy = readStartupSplashPolicy();
+  currentPolicy.splashMode = normalizeStartupSplashMode(modeValue);
+  writeStartupSplashPolicy(currentPolicy);
+}
+
+function persistLastOpenedPatternRef(serializedPattern, metadata) {
+  var safeSerializedPattern = String(serializedPattern || '').trim();
+  if (!safeSerializedPattern) return;
+  var currentPolicy = readStartupSplashPolicy();
+  currentPolicy.lastOpenedPatternRef = {
+    id: String(metadata && metadata.id || ''),
+    kind: String(metadata && metadata.kind || 'url-state'),
+    serializedPattern: safeSerializedPattern
+  };
+  currentPolicy.lastOpenedAt = new Date().toISOString();
+  writeStartupSplashPolicy(currentPolicy);
+}
+
+function maybePersistCurrentPatternAsLastOpened() {
+  if (!hasUrlStateParams()) return;
+  var serializedPattern = window.location.pathname + (window.location.search || '');
+  persistLastOpenedPatternRef(serializedPattern, { kind: 'url-state' });
+}
+
+function resolveLastPatternUrlForStartup(policy) {
+  var ref = policy && policy.lastOpenedPatternRef;
+  var serialized = String(ref && ref.serializedPattern || '').trim();
+  if (!serialized) return '';
+  try {
+    var parsed = new URL(serialized, window.location.href);
+    if (parsed.origin !== window.location.origin) return '';
+    return parsed.pathname + (parsed.search || '');
+  } catch (error) {
+    return '';
+  }
+}
+
 /* ------------------------------
    INITIALIZE
 ------------------------------ */
@@ -2145,7 +2244,7 @@ function beginParamlessStartupSequence(initialParamlessLoad) {
   });
 }
 
-function showParamlessStartupSplash(onContinue, initialParamlessLoad) {
+function showParamlessStartupSplash(onContinue, initialParamlessLoad, startupPolicy) {
   if (window.navigator && window.navigator.webdriver && !window.__STITCHLAB_FORCE_SPLASH_FOR_TESTS__) {
     onContinue(!!initialParamlessLoad);
     return;
@@ -2157,6 +2256,8 @@ function showParamlessStartupSplash(onContinue, initialParamlessLoad) {
   var tipPreview = document.getElementById('startup-splash-tip-preview');
   var tipPreviewText = document.getElementById('startup-splash-tip-preview-text');
   var tipPreviewViewAllBtn = document.getElementById('startup-splash-tip-view-all');
+  var loadLastPatternBtn = document.getElementById('startup-splash-load-last-pattern');
+  var disableFutureSplashInput = document.getElementById('startup-splash-disable-future');
   var continueBtn = document.getElementById('startup-splash-continue');
   var whatsNewModal = document.getElementById('startup-whats-new-modal');
   var whatsNewCloseBtn = document.getElementById('startup-whats-new-close');
@@ -2204,6 +2305,8 @@ function showParamlessStartupSplash(onContinue, initialParamlessLoad) {
   ];
   var SPLASH_HEAR_LABEL = '🔊 Hear this';
   var SPLASH_STOP_LABEL = '⏹ Stop narration';
+  var effectiveStartupPolicy = startupPolicy || readStartupSplashPolicy();
+  var lastPatternUrl = resolveLastPatternUrlForStartup(effectiveStartupPolicy);
 
   function stopSplashNarration() {
     if (window.stitchlabTts && typeof window.stitchlabTts.cancel === 'function') {
@@ -2541,6 +2644,12 @@ function showParamlessStartupSplash(onContinue, initialParamlessLoad) {
   }
 
   startupSplash.hidden = false;
+  if (disableFutureSplashInput) {
+    disableFutureSplashInput.checked = normalizeStartupSplashMode(effectiveStartupPolicy.splashMode) === 'disabled';
+  }
+  if (loadLastPatternBtn) {
+    loadLastPatternBtn.disabled = !lastPatternUrl;
+  }
   continueBtn.focus();
   refreshStartupTipPreview();
 
@@ -2565,6 +2674,25 @@ function showParamlessStartupSplash(onContinue, initialParamlessLoad) {
   if (tipPreviewViewAllBtn) {
     tipPreviewViewAllBtn.addEventListener('click', function() {
       openStartupTipsModal(startupTipsIndex);
+    });
+  }
+
+  if (loadLastPatternBtn) {
+    loadLastPatternBtn.addEventListener('click', function() {
+      if (!lastPatternUrl) return;
+      if (disableFutureSplashInput && disableFutureSplashInput.checked) {
+        persistStartupSplashMode('disabled');
+      } else {
+        persistStartupSplashMode('always');
+      }
+      closeStartupTipsModal();
+      closeStartupWhatsNewModal();
+      stopSplashNarration();
+      startupSplash.hidden = true;
+      history.replaceState({ appStateVersion: APP_STATE_URL_VERSION }, '', lastPatternUrl);
+      applyStateFromCurrentUrl({ forceUrlSync: false, initialLoad: true });
+      maybePersistCurrentPatternAsLastOpened();
+      finalizeStartupOnboardingSequence();
     });
   }
 
@@ -2636,6 +2764,11 @@ function showParamlessStartupSplash(onContinue, initialParamlessLoad) {
 
   continueBtn.addEventListener('click', function handleStartupSplashContinue() {
     continueBtn.removeEventListener('click', handleStartupSplashContinue);
+    if (disableFutureSplashInput && disableFutureSplashInput.checked) {
+      persistStartupSplashMode('disabled');
+    } else {
+      persistStartupSplashMode('always');
+    }
     if (typeof prewarmOnboardingNarrationSpeech === 'function') {
       prewarmOnboardingNarrationSpeech();
     }
@@ -2648,11 +2781,25 @@ function showParamlessStartupSplash(onContinue, initialParamlessLoad) {
 }
 
 var initialParamlessLoad = !hasUrlStateParams();
+var startupSplashPolicy = readStartupSplashPolicy();
+var shouldShowStartupSplash = normalizeStartupSplashMode(startupSplashPolicy.splashMode) !== 'disabled';
 
-if (!initialParamlessLoad) {
+if (shouldShowStartupSplash) {
+  showParamlessStartupSplash(function() {
+    if (initialParamlessLoad) {
+      beginParamlessStartupSequence(true);
+      return;
+    }
+    finalizeStartupOnboardingSequence();
+  }, initialParamlessLoad, startupSplashPolicy);
+} else if (!initialParamlessLoad) {
   finalizeStartupOnboardingSequence();
 } else {
-  showParamlessStartupSplash(beginParamlessStartupSequence, true);
+  beginParamlessStartupSequence(true);
 }
 
+maybePersistCurrentPatternAsLastOpened();
+window.addEventListener('pagehide', maybePersistCurrentPatternAsLastOpened);
+
+window.maybePersistCurrentPatternAsLastOpened = maybePersistCurrentPatternAsLastOpened;
 window.setCurrentExperience = setCurrentExperience;

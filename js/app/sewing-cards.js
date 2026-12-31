@@ -3,6 +3,7 @@ var SEWING_CARDS_PER_SERIES = 13;
 var SEWING_CARDS_BASE_PATH = 'assets/images/curve_sewing_cards';
 var SEWING_CARDS_PDF_PATH = 'assets/a_rhythmic_approach_to_mathematics.pdf';
 var SEWING_CARDS_PDF_WORKER_PATH = 'js/vendor/pdfjs/pdf.worker.min.js';
+var SEWING_CARDS_PDF_FALLBACK_LABEL = 'PDF unavailable. Check runtime diagnostics.';
 var SEWING_CARDS_DEFAULT_SERIES = 1;
 var SEWING_CARDS_DEFAULT_CARD_INDEX = 0;
 var SEWING_CARDS_DEFAULT_PDF_PAGE = 34;
@@ -30,7 +31,15 @@ var sewingCardsViewerState = {
   pdfDebugEvents: [],
   pdfDebugEventCounter: 0,
   pdfDebugRenderCount: 0,
-  pdfDebugNavClickCount: 0
+  pdfDebugNavClickCount: 0,
+  pdfRuntimeKind: 'web',
+  pdfResolvedWorkerSrc: '',
+  pdfResolvedDocumentPath: '',
+  pdfLoadAttempts: [],
+  pdfLastError: '',
+  pdfFirstRenderStartedAt: '',
+  pdfFirstRenderCompletedAt: '',
+  pdfFirstRenderMs: 0
 };
 
 var sewingPdfFrameResizeObserver = null;
@@ -49,6 +58,66 @@ function buildSewingCardsSeriesPath(seriesNumber) {
 
 function buildSewingCardImagePath(seriesNumber, cardIndex) {
   return buildSewingCardsSeriesPath(seriesNumber) + '/card_' + String(cardIndex) + '.jpeg';
+}
+
+function getSewingPdfRuntimeInfo() {
+  if (window.platformServices && typeof window.platformServices.getRuntimeInfo === 'function') {
+    try {
+      return window.platformServices.getRuntimeInfo();
+    } catch (error) {
+      // Fall back to web runtime defaults below.
+    }
+  }
+  return {
+    kind: 'web',
+    isTauri: false,
+    isMobile: isMobileDevice(),
+    isDesktop: !isMobileDevice()
+  };
+}
+
+function pushUniqueSewingPdfCandidate(target, value) {
+  var text = String(value || '').trim();
+  if (!text) return;
+  for (var i = 0; i < target.length; i++) {
+    if (target[i] === text) return;
+  }
+  target.push(text);
+}
+
+function resolveSewingPdfCandidateUrl(rawPath) {
+  var value = String(rawPath || '').trim();
+  if (!value) return '';
+  try {
+    return new URL(value, window.location.href).toString();
+  } catch (error) {
+    return value;
+  }
+}
+
+function buildSewingPdfDocumentCandidates() {
+  var candidates = [];
+  pushUniqueSewingPdfCandidate(candidates, resolveSewingPdfCandidateUrl(SEWING_CARDS_PDF_PATH));
+  pushUniqueSewingPdfCandidate(candidates, resolveSewingPdfCandidateUrl('/assets/a_rhythmic_approach_to_mathematics.pdf'));
+  pushUniqueSewingPdfCandidate(candidates, resolveSewingPdfCandidateUrl('./assets/a_rhythmic_approach_to_mathematics.pdf'));
+  return candidates;
+}
+
+function buildSewingPdfWorkerCandidates(runtime) {
+  var candidates = [];
+  var configured = '';
+  var runtimePdf = window ? (window.pdfjsLib || window['pdfjs-dist/build/pdf']) : null;
+  if (runtimePdf && runtimePdf.GlobalWorkerOptions && runtimePdf.GlobalWorkerOptions.workerSrc) {
+    configured = String(runtimePdf.GlobalWorkerOptions.workerSrc || '').trim();
+  }
+  pushUniqueSewingPdfCandidate(candidates, configured);
+  pushUniqueSewingPdfCandidate(candidates, resolveSewingPdfCandidateUrl(SEWING_CARDS_PDF_WORKER_PATH));
+  pushUniqueSewingPdfCandidate(candidates, resolveSewingPdfCandidateUrl('/js/vendor/pdfjs/pdf.worker.min.js'));
+  pushUniqueSewingPdfCandidate(candidates, resolveSewingPdfCandidateUrl('./js/vendor/pdfjs/pdf.worker.min.js'));
+  if (runtime && runtime.kind === 'tauri-desktop') {
+    pushUniqueSewingPdfCandidate(candidates, SEWING_CARDS_PDF_WORKER_PATH);
+  }
+  return candidates;
 }
 
 function isMobileDevice() {
@@ -304,6 +373,7 @@ function buildSewingPdfDebugReport() {
   lines.push('Sewing PDF debug snapshot');
   lines.push('timestamp: ' + new Date().toISOString());
   lines.push('pdfEngine: pdfjs');
+  lines.push('runtimeKind: ' + String(sewingCardsViewerState.pdfRuntimeKind || 'web'));
   lines.push('isMobileDevice: ' + String(isMobileDevice()));
   lines.push('debugEnabled: ' + String(shouldLogSewingPdfDebug()));
   lines.push('userAgent: ' + ua);
@@ -316,7 +386,27 @@ function buildSewingPdfDebugReport() {
   lines.push('state.renderCount: ' + String(sewingCardsViewerState.pdfDebugRenderCount));
   lines.push('state.totalPages: ' + String(sewingCardsViewerState.pdfTotalPages || 0));
   lines.push('state.renderedPage: ' + String(sewingCardsViewerState.pdfRenderedPage || 0));
+  lines.push('state.resolvedDocumentPath: ' + String(sewingCardsViewerState.pdfResolvedDocumentPath || '(none)'));
+  lines.push('state.resolvedWorkerSrc: ' + String(sewingCardsViewerState.pdfResolvedWorkerSrc || '(none)'));
+  lines.push('state.firstRenderStartedAt: ' + String(sewingCardsViewerState.pdfFirstRenderStartedAt || '(none)'));
+  lines.push('state.firstRenderCompletedAt: ' + String(sewingCardsViewerState.pdfFirstRenderCompletedAt || '(none)'));
+  lines.push('state.firstRenderMs: ' + String(sewingCardsViewerState.pdfFirstRenderMs || 0));
+  lines.push('state.lastError: ' + String(sewingCardsViewerState.pdfLastError || '(none)'));
   lines.push('state.lastRender: ' + String(sewingCardsViewerState.pdfLastRenderDescriptor || '(none)'));
+  lines.push('loadAttempts:');
+  if (sewingCardsViewerState.pdfLoadAttempts && sewingCardsViewerState.pdfLoadAttempts.length) {
+    for (var a = 0; a < sewingCardsViewerState.pdfLoadAttempts.length; a++) {
+      var attempt = sewingCardsViewerState.pdfLoadAttempts[a];
+      lines.push('  #' + String(attempt.index || (a + 1))
+        + ' result=' + String(attempt.result || 'pending')
+        + ' disableWorker=' + String(!!attempt.disableWorker)
+        + ' worker=' + String(attempt.workerSrc || '(none)')
+        + ' document=' + String(attempt.documentPath || '(none)')
+        + (attempt.error ? ' error=' + String(attempt.error) : ''));
+    }
+  } else {
+    lines.push('  (none)');
+  }
   lines.push('events:');
   if (sewingCardsViewerState.pdfDebugEvents && sewingCardsViewerState.pdfDebugEvents.length) {
     for (var i = 0; i < sewingCardsViewerState.pdfDebugEvents.length; i++) {
@@ -374,7 +464,9 @@ function ensurePdfJsConfigured(options) {
     return false;
   }
   if (runtime.GlobalWorkerOptions && !runtime.GlobalWorkerOptions.workerSrc) {
-    runtime.GlobalWorkerOptions.workerSrc = SEWING_CARDS_PDF_WORKER_PATH;
+    var defaultWorkerSrc = resolveSewingPdfCandidateUrl(SEWING_CARDS_PDF_WORKER_PATH);
+    runtime.GlobalWorkerOptions.workerSrc = defaultWorkerSrc;
+    sewingCardsViewerState.pdfResolvedWorkerSrc = defaultWorkerSrc;
   }
   if (!window.pdfjsLib) {
     window.pdfjsLib = runtime;
@@ -414,22 +506,118 @@ function loadSewingPdfDocument() {
   if (sewingCardsViewerState.pdfLoadingPromise) {
     return sewingCardsViewerState.pdfLoadingPromise;
   }
-  sewingCardsViewerState.pdfLoadingPromise = waitForPdfJsConfigured(4500).then(function() {
-    logSewingPdfDebug('pdf-load-start', { path: SEWING_CARDS_PDF_PATH });
-    var loadingTask = window.pdfjsLib.getDocument({
-      url: SEWING_CARDS_PDF_PATH
+  sewingCardsViewerState.pdfLoadingPromise = waitForPdfJsConfigured(4500).then(function(pdfRuntime) {
+    var runtimeInfo = getSewingPdfRuntimeInfo();
+    var documentCandidates = buildSewingPdfDocumentCandidates();
+    var workerCandidates = buildSewingPdfWorkerCandidates(runtimeInfo);
+    var loadAttempts = [];
+    var maxWorkerAttempts = Math.min(workerCandidates.length, 3);
+    var maxDocumentAttempts = Math.min(documentCandidates.length, 3);
+    var attemptIndex = 0;
+
+    sewingCardsViewerState.pdfRuntimeKind = String(runtimeInfo && runtimeInfo.kind || 'web');
+    sewingCardsViewerState.pdfLoadAttempts = [];
+    sewingCardsViewerState.pdfLastError = '';
+    logSewingPdfDebug('pdf-load-resolver', {
+      runtime: sewingCardsViewerState.pdfRuntimeKind,
+      workerCandidates: workerCandidates,
+      documentCandidates: documentCandidates
     });
-    return loadingTask.promise.then(function(pdfDocument) {
-      sewingCardsViewerState.pdfDocument = pdfDocument;
-      sewingCardsViewerState.pdfTotalPages = pdfDocument.numPages || 0;
-      logSewingPdfDebug('pdf-load-success', {
-        pages: sewingCardsViewerState.pdfTotalPages
+
+    for (var docIndex = 0; docIndex < maxDocumentAttempts; docIndex++) {
+      for (var workerIndex = 0; workerIndex < maxWorkerAttempts; workerIndex++) {
+        loadAttempts.push({
+          documentPath: documentCandidates[docIndex],
+          workerSrc: workerCandidates[workerIndex],
+          disableWorker: false
+        });
+      }
+    }
+
+    if (documentCandidates.length) {
+      loadAttempts.push({
+        documentPath: documentCandidates[0],
+        workerSrc: '',
+        disableWorker: true
       });
-      return pdfDocument;
-    });
+    }
+
+    function runLoadAttempt() {
+      if (attemptIndex >= loadAttempts.length) {
+        throw new Error('All PDF load attempts failed.');
+      }
+
+      var attempt = loadAttempts[attemptIndex++];
+      var record = {
+        index: attemptIndex,
+        total: loadAttempts.length,
+        runtime: sewingCardsViewerState.pdfRuntimeKind,
+        documentPath: attempt.documentPath,
+        workerSrc: attempt.workerSrc,
+        disableWorker: !!attempt.disableWorker,
+        startedAt: new Date().toISOString()
+      };
+      sewingCardsViewerState.pdfLoadAttempts.push(record);
+      if (sewingCardsViewerState.pdfLoadAttempts.length > 10) {
+        sewingCardsViewerState.pdfLoadAttempts = sewingCardsViewerState.pdfLoadAttempts.slice(-10);
+      }
+
+      if (!attempt.disableWorker && pdfRuntime.GlobalWorkerOptions) {
+        pdfRuntime.GlobalWorkerOptions.workerSrc = attempt.workerSrc;
+      }
+
+      logSewingPdfDebug('pdf-load-attempt-start', {
+        index: record.index,
+        total: record.total,
+        runtime: record.runtime,
+        workerSrc: attempt.disableWorker ? '(disabled)' : attempt.workerSrc,
+        documentPath: attempt.documentPath
+      });
+
+      var loadingTask = pdfRuntime.getDocument({
+        url: attempt.documentPath,
+        disableWorker: !!attempt.disableWorker
+      });
+
+      return loadingTask.promise.then(function(pdfDocument) {
+        sewingCardsViewerState.pdfDocument = pdfDocument;
+        sewingCardsViewerState.pdfTotalPages = pdfDocument.numPages || 0;
+        sewingCardsViewerState.pdfResolvedDocumentPath = attempt.documentPath;
+        sewingCardsViewerState.pdfResolvedWorkerSrc = attempt.disableWorker ? '(disabled)' : attempt.workerSrc;
+        sewingCardsViewerState.pdfLastError = '';
+        record.result = 'success';
+        record.finishedAt = new Date().toISOString();
+        logSewingPdfDebug('pdf-load-success', {
+          index: record.index,
+          pages: sewingCardsViewerState.pdfTotalPages,
+          workerSrc: sewingCardsViewerState.pdfResolvedWorkerSrc,
+          documentPath: sewingCardsViewerState.pdfResolvedDocumentPath
+        });
+        return pdfDocument;
+      }).catch(function(error) {
+        var message = error && error.message ? String(error.message) : 'unknown';
+        record.result = 'error';
+        record.error = message;
+        record.finishedAt = new Date().toISOString();
+        sewingCardsViewerState.pdfLastError = message;
+        logSewingPdfDebug('pdf-load-attempt-error', {
+          index: record.index,
+          workerSrc: attempt.disableWorker ? '(disabled)' : attempt.workerSrc,
+          documentPath: attempt.documentPath,
+          message: message
+        });
+        return runLoadAttempt();
+      });
+    }
+
+    return runLoadAttempt();
   }).catch(function(error) {
+    var message = error && error.message ? String(error.message) : 'unknown';
+    sewingCardsViewerState.pdfLastError = message;
+    setSewingPdfUnavailableState(SEWING_CARDS_PDF_FALLBACK_LABEL);
     logSewingPdfDebug('pdf-load-error', {
-      message: error && error.message ? String(error.message) : 'unknown'
+      message: message,
+      runtime: sewingCardsViewerState.pdfRuntimeKind
     });
     throw error;
   }).finally(function() {
@@ -447,6 +635,19 @@ function updateSewingPdfControls() {
   }
   if (sewingPdfNextBtn) {
     sewingPdfNextBtn.disabled = totalPages > 0 ? safePage >= totalPages : false;
+  }
+}
+
+function setSewingPdfUnavailableState(message) {
+  sewingCardsViewerState.pdfLastError = String(message || 'PDF unavailable');
+  if (sewingPdfPageLabel) {
+    sewingPdfPageLabel.textContent = String(message || SEWING_CARDS_PDF_FALLBACK_LABEL);
+  }
+  if (sewingPdfPrevBtn) {
+    sewingPdfPrevBtn.disabled = true;
+  }
+  if (sewingPdfNextBtn) {
+    sewingPdfNextBtn.disabled = true;
   }
 }
 
@@ -480,6 +681,9 @@ function renderSewingPdfPage(pageNumber, sequence, source) {
       page: safePage,
       source: source
     });
+    if (!sewingCardsViewerState.pdfFirstRenderStartedAt) {
+      sewingCardsViewerState.pdfFirstRenderStartedAt = new Date().toISOString();
+    }
 
     return pdfDocument.getPage(safePage).then(function(page) {
       var frameRect = sewingPdfFrame.getBoundingClientRect ? sewingPdfFrame.getBoundingClientRect() : { width: 600, height: 800 };
@@ -514,6 +718,20 @@ function renderSewingPdfPage(pageNumber, sequence, source) {
         sewingCardsViewerState.pdfRenderedPage = safePage;
         sewingCardsViewerState.pdfLastRenderDescriptor = 'page=' + String(safePage) + ', width=' + String(Math.floor(viewport.width)) + ', height=' + String(Math.floor(viewport.height));
         sewingCardsViewerState.pdfRenderTask = null;
+        if (!sewingCardsViewerState.pdfFirstRenderCompletedAt) {
+          var firstRenderCompletedAt = new Date();
+          sewingCardsViewerState.pdfFirstRenderCompletedAt = firstRenderCompletedAt.toISOString();
+          if (sewingCardsViewerState.pdfFirstRenderStartedAt) {
+            var firstRenderStartMs = Date.parse(sewingCardsViewerState.pdfFirstRenderStartedAt);
+            if (isFinite(firstRenderStartMs)) {
+              sewingCardsViewerState.pdfFirstRenderMs = Math.max(0, firstRenderCompletedAt.getTime() - firstRenderStartMs);
+            }
+          }
+          logSewingPdfDebug('pdf-first-render-success', {
+            page: safePage,
+            elapsedMs: sewingCardsViewerState.pdfFirstRenderMs || 0
+          });
+        }
         logSewingPdfDebug('pdf-render-success', {
           renderCount: sewingCardsViewerState.pdfDebugRenderCount,
           sequence: sequence,
@@ -548,10 +766,12 @@ function renderSewingPdfPage(pageNumber, sequence, source) {
             source: source,
             message: message
           });
+          setSewingPdfUnavailableState('PDF render failed. Check runtime diagnostics.');
         }
       });
     });
   }).catch(function(error) {
+    setSewingPdfUnavailableState(SEWING_CARDS_PDF_FALLBACK_LABEL);
     logSewingPdfDebug('pdf-render-aborted', {
       sequence: sequence,
       page: pageNumber,
@@ -734,11 +954,20 @@ function openSewingCardsViewer(options) {
   sewingCardsViewerState.pdfLastRenderDescriptor = '';
   sewingCardsViewerState.pdfObservedFrameWidth = 0;
   sewingCardsViewerState.pdfObservedFrameHeight = 0;
+  sewingCardsViewerState.pdfRuntimeKind = String(getSewingPdfRuntimeInfo().kind || 'web');
+  sewingCardsViewerState.pdfResolvedWorkerSrc = '';
+  sewingCardsViewerState.pdfResolvedDocumentPath = '';
+  sewingCardsViewerState.pdfLoadAttempts = [];
+  sewingCardsViewerState.pdfLastError = '';
+  sewingCardsViewerState.pdfFirstRenderStartedAt = '';
+  sewingCardsViewerState.pdfFirstRenderCompletedAt = '';
+  sewingCardsViewerState.pdfFirstRenderMs = 0;
   logSewingPdfDebug('open-viewer', {
     requestedSeries: requestedSeries,
     requestedCardIndex: requestedCardIndex,
     requestedPdfPage: requestedPdfPage,
-    engine: 'pdfjs'
+    engine: 'pdfjs',
+    runtime: sewingCardsViewerState.pdfRuntimeKind
   });
 
   scheduleSewingCardsViewportHeightSync();
@@ -803,6 +1032,27 @@ function triggerSewingCardsViewerOpen() {
     cardIndex: SEWING_CARDS_DEFAULT_CARD_INDEX,
     pdfPage: SEWING_CARDS_DEFAULT_PDF_PAGE
   });
+}
+
+function getSewingPdfDiagnosticsSnapshot() {
+  return {
+    runtimeKind: sewingCardsViewerState.pdfRuntimeKind || 'web',
+    page: sewingCardsViewerState.pdfPage,
+    totalPages: sewingCardsViewerState.pdfTotalPages || 0,
+    renderedPage: sewingCardsViewerState.pdfRenderedPage || 0,
+    resolvedDocumentPath: sewingCardsViewerState.pdfResolvedDocumentPath || '',
+    resolvedWorkerSrc: sewingCardsViewerState.pdfResolvedWorkerSrc || '',
+    firstRenderStartedAt: sewingCardsViewerState.pdfFirstRenderStartedAt || '',
+    firstRenderCompletedAt: sewingCardsViewerState.pdfFirstRenderCompletedAt || '',
+    firstRenderMs: sewingCardsViewerState.pdfFirstRenderMs || 0,
+    lastError: sewingCardsViewerState.pdfLastError || '',
+    loadAttempts: (sewingCardsViewerState.pdfLoadAttempts || []).slice(),
+    eventCount: sewingCardsViewerState.pdfDebugEventCounter || 0
+  };
+}
+
+if (window) {
+  window.getSewingPdfDiagnosticsSnapshot = getSewingPdfDiagnosticsSnapshot;
 }
 
 if (sewingCardsSeriesSelect) {
