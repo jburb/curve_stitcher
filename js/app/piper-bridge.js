@@ -30,6 +30,10 @@ let lastBridgeError = null;
 const preparedClipUrlByHash = Object.create(null);
 const hashByText = Object.create(null);
 
+function shouldUseRuntimeBlobAudioFallback() {
+  return !!window.__TAURI__;
+}
+
 function isNarrationDebugEnabled() {
   try {
     var query = String(window.location && window.location.search ? window.location.search : '');
@@ -129,6 +133,96 @@ function fallbackHash(text) {
   return ('00000000' + (hash >>> 0).toString(16)).slice(-8);
 }
 
+function sha256HexFallback(message) {
+  function rightRotate(value, amount) {
+    return (value >>> amount) | (value << (32 - amount));
+  }
+
+  var mathPow = Math.pow;
+  var maxWord = mathPow(2, 32);
+  var lengthProperty = 'length';
+  var i;
+  var j;
+  var result = '';
+
+  var words = [];
+  var messageBitLength = message[lengthProperty] * 8;
+
+  var hashSeed = sha256HexFallback.h = sha256HexFallback.h || [];
+  var k = sha256HexFallback.k = sha256HexFallback.k || [];
+  var primeCounter = k[lengthProperty];
+
+  if (!primeCounter) {
+    var isComposite = {};
+    for (var candidate = 2; primeCounter < 64; candidate++) {
+      if (!isComposite[candidate]) {
+        for (i = 0; i < 313; i += candidate) {
+          isComposite[i] = candidate;
+        }
+        hashSeed[primeCounter] = (mathPow(candidate, 0.5) * maxWord) | 0;
+        k[primeCounter] = (mathPow(candidate, 1 / 3) * maxWord) | 0;
+        primeCounter++;
+      }
+    }
+  }
+  var hash = hashSeed.slice(0);
+
+  message += '\x80';
+  while (message[lengthProperty] % 64 - 56) {
+    message += '\x00';
+  }
+
+  for (i = 0; i < message[lengthProperty]; i++) {
+    j = message.charCodeAt(i);
+    if (j >> 8) return fallbackHash(message);
+    words[i >> 2] |= j << ((3 - i) % 4) * 8;
+  }
+  words[words[lengthProperty]] = ((messageBitLength / maxWord) | 0);
+  words[words[lengthProperty]] = (messageBitLength);
+
+  for (j = 0; j < words[lengthProperty];) {
+    var w = words.slice(j, j += 16);
+    var oldHash = hash.slice(0);
+
+    for (i = 0; i < 64; i++) {
+      var i2 = i + j;
+      var w15 = w[i - 15];
+      var w2 = w[i - 2];
+
+      var a = hash[0];
+      var e = hash[4];
+      var temp1 = hash[7]
+        + (rightRotate(e, 6) ^ rightRotate(e, 11) ^ rightRotate(e, 25))
+        + ((e & hash[5]) ^ ((~e) & hash[6]))
+        + k[i]
+        + (w[i] = (i < 16) ? w[i] : (
+          w[i - 16]
+            + (rightRotate(w15, 7) ^ rightRotate(w15, 18) ^ (w15 >>> 3))
+            + w[i - 7]
+            + (rightRotate(w2, 17) ^ rightRotate(w2, 19) ^ (w2 >>> 10))
+        ) | 0);
+      var temp2 = (rightRotate(a, 2) ^ rightRotate(a, 13) ^ rightRotate(a, 22))
+        + ((a & hash[1]) ^ (a & hash[2]) ^ (hash[1] & hash[2]));
+
+      hash = [(temp1 + temp2) | 0].concat(hash);
+      hash[4] = (hash[4] + temp1) | 0;
+      hash.pop();
+    }
+
+    for (i = 0; i < 8; i++) {
+      hash[i] = (hash[i] + oldHash[i]) | 0;
+    }
+  }
+
+  for (i = 0; i < 8; i++) {
+    for (j = 3; j + 1; j--) {
+      var b = (hash[i] >> (j * 8)) & 255;
+      result += ((b < 16) ? 0 : '') + b.toString(16);
+    }
+  }
+  return result;
+}
+
 async function hashText(text) {
   var normalized = normalizeText(text);
   if (!normalized) return '';
@@ -146,14 +240,22 @@ async function hashText(text) {
       }
       hashValue = hex;
     } catch (_error) {
-      hashValue = fallbackHash(normalized);
+      hashValue = sha256HexFallback(normalized);
     }
   } else {
-    hashValue = fallbackHash(normalized);
+    hashValue = sha256HexFallback(normalized);
   }
 
   hashByText[normalized] = hashValue;
   return hashValue;
+}
+
+function inferNarrationAudioMimeType(pathValue) {
+  var lowered = String(pathValue || '').toLowerCase();
+  if (lowered.endsWith('.wav')) return 'audio/wav';
+  if (lowered.endsWith('.mp3')) return 'audio/mpeg';
+  if (lowered.endsWith('.ogg')) return 'audio/ogg';
+  return '';
 }
 
 async function resolveClipEntry(payload) {
@@ -195,6 +297,28 @@ function cachePreparedClipUrl(textHash, objectUrl) {
   preparedClipUrlByHash[key] = objectUrl;
 }
 
+async function prepareClipObjectUrlFromClip(clip) {
+  if (!clip || !clip.textHash) return '';
+  var existing = preparedClipUrlByHash[clip.textHash];
+  if (existing) return existing;
+
+  var response = await fetch(clip.url, { cache: 'force-cache' });
+  if (!response.ok) {
+    throw new Error('Narration audio clip missing at ' + clip.url);
+  }
+  var buffer = await response.arrayBuffer();
+  var responseType = String(response.headers.get('content-type') || '').toLowerCase();
+  var inferredMimeType = inferNarrationAudioMimeType(clip.file || clip.url);
+  var blobType = inferredMimeType || responseType || '';
+  if (blobType.indexOf('audio/') !== 0) {
+    blobType = inferredMimeType || 'application/octet-stream';
+  }
+  var blob = new Blob([buffer], { type: blobType });
+  var objectUrl = URL.createObjectURL(blob);
+  cachePreparedClipUrl(clip.textHash, objectUrl);
+  return objectUrl;
+}
+
 async function prepare(payload) {
   try {
     var clip = await resolveClipEntry(payload || {});
@@ -206,12 +330,7 @@ async function prepare(payload) {
       return true;
     }
 
-    var response = await fetch(clip.url, { cache: 'force-cache' });
-    if (!response.ok) {
-      throw new Error('Narration audio clip missing at ' + clip.url);
-    }
-    var blob = await response.blob();
-    cachePreparedClipUrl(clip.textHash, URL.createObjectURL(blob));
+    await prepareClipObjectUrlFromClip(clip);
     return true;
   } catch (_error) {
     return false;
@@ -250,9 +369,18 @@ async function speak(payload) {
       throw new Error('No prebuilt narration clip found for text.');
     }
 
+    if (shouldUseRuntimeBlobAudioFallback() && !preparedClipUrlByHash[clip.textHash]) {
+      try {
+        await prepareClipObjectUrlFromClip(clip);
+      } catch (_prepareError) {
+        // Continue with direct URL fallback when blob preparation fails.
+      }
+    }
+
     var clipSource = preparedClipUrlByHash[clip.textHash] || clip.url;
     var audio = new Audio();
     activeAudio = audio;
+    var retriedWithPreparedBlob = false;
 
     await new Promise(function(resolve, reject) {
       audio.onended = function() {
@@ -283,6 +411,29 @@ async function speak(payload) {
 
       audio.src = clipSource;
       audio.play().catch(function(error) {
+        if (!retriedWithPreparedBlob && shouldUseRuntimeBlobAudioFallback()) {
+          retriedWithPreparedBlob = true;
+          prepareClipObjectUrlFromClip(clip).then(function(blobUrl) {
+            if (!blobUrl) throw error;
+            if (localRequestId !== playbackRequestId) return;
+            audio.src = blobUrl;
+            return audio.play();
+          }).then(function() {
+            return;
+          }).catch(function(retryError) {
+            bridgeDebugLog('warn', 'Audio play() retry rejected.', {
+              requestId: localRequestId,
+              clipUrl: clipSource,
+              error: String((retryError && retryError.message) || retryError || 'unknown error')
+            });
+            if (localRequestId === playbackRequestId && payload && typeof payload.onError === 'function') {
+              payload.onError(retryError);
+            }
+            cleanupActiveAudio();
+            reject(retryError);
+          });
+          return;
+        }
         bridgeDebugLog('warn', 'Audio play() rejected.', {
           requestId: localRequestId,
           clipUrl: clipSource,

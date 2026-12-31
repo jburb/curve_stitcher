@@ -1062,6 +1062,7 @@ if (patternDetailLoadBtn) {
       var params = new URLSearchParams(parsed.search || '');
       params.set('song', String(currentSongId || 'bach'));
       params.set('bpm', String(currentAnimationBpm || DEFAULT_ANIMATION_BPM));
+      params.set('musicMuted', isMusicMuted ? '1' : '0');
       parsed.search = params.toString();
       return parsed.toString();
     } catch (error) {

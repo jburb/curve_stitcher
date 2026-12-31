@@ -42,6 +42,10 @@
   }
 
   function getNarrationBridge() {
+    var prefersSpeechForTauri = !!global.__TAURI__ && hasWebSpeechSupport();
+    if (prefersSpeechForTauri) {
+      return null;
+    }
     if (global.stitchlabPiperTts && typeof global.stitchlabPiperTts.speak === 'function') {
       return global.stitchlabPiperTts;
     }

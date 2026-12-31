@@ -10,6 +10,7 @@ var URL_STATE_PARAM_KEYS = Object.freeze({
   stitchingHoleNumberRotation: 'stitchingHoleNumberRotation',
   stitchingBorderEnabled: 'stitchingBorderEnabled',
   stitchingHoles: 'stitchingHoles',
+  stitchingHolesMax: 'stitchingHolesMax',
   stitchingNestedFrameEnabled: 'stitchingNestedFrameEnabled',
   stitchingNestedFrameRatio: 'stitchingNestedFrameRatio',
   stitchingSelectedThreadIndex: 'stitchingSelectedThreadIndex',
@@ -54,6 +55,7 @@ var appState = {
   },
   stitching: {
     holes: DEFAULT_HOLES,
+    maxHoles: DEFAULT_MAX_HOLES,
     nestedFrameEnabled: false,
     nestedFrameRatio: DEFAULT_NESTED_FRAME_RATIO,
     selectedThreadIndex: 0,
@@ -1003,6 +1005,7 @@ function syncAppStateFromRuntime() {
   appState.common.songId = currentSongId;
 
   appState.stitching.holes = parseBoundedInt(holesSlider.value, 3, MAX_HOLES, DEFAULT_HOLES);
+  appState.stitching.maxHoles = parseBoundedInt(holesSlider && holesSlider.max, DEFAULT_MAX_HOLES, EXTENDED_MAX_HOLES, DEFAULT_MAX_HOLES);
   appState.stitching.nestedFrameEnabled = !!nestedFrameEnabled;
   appState.stitching.nestedFrameRatio = sanitizeNestedFrameRatio(nestedFrameRatio, DEFAULT_NESTED_FRAME_RATIO);
   appState.stitching.selectedThreadIndex = Math.max(0, Math.min(threads.length - 1, selectedThreadIndex));
@@ -1055,6 +1058,7 @@ function buildSearchParamsFromAppState() {
     setUrlStateParam(params, 'stitchingHoleNumberRotation', String(appState.stitching.holeNumberRotation));
     setUrlStateParam(params, 'stitchingBorderEnabled', appState.stitching.borderEnabled ? '1' : '0');
     setUrlStateParam(params, 'stitchingHoles', String(appState.stitching.holes));
+    setUrlStateParam(params, 'stitchingHolesMax', String(appState.stitching.maxHoles));
     setUrlStateParam(params, 'stitchingNestedFrameEnabled', appState.stitching.nestedFrameEnabled ? '1' : '0');
     setUrlStateParam(params, 'stitchingNestedFrameRatio', String(appState.stitching.nestedFrameRatio));
     setUrlStateParam(params, 'stitchingSelectedThreadIndex', String(appState.stitching.selectedThreadIndex));

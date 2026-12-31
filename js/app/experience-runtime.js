@@ -74,7 +74,23 @@ function applyStateFromCurrentUrl(options) {
         threads = [sanitizeThreadDescriptor({}, null)];
       }
 
-      var holesFromUrl = parseBoundedInt(getUrlStateParam(params, 'stitchingHoles'), 3, MAX_HOLES, parseBoundedInt(holesSlider.value, 3, MAX_HOLES, DEFAULT_HOLES));
+      var rawHolesFromUrl = getUrlStateParam(params, 'stitchingHoles');
+      var requestedHoles = parseInt(rawHolesFromUrl, 10);
+      var rawMaxHolesFromUrl = getUrlStateParam(params, 'stitchingHolesMax');
+      var hasExplicitMaxHolesParam = String(rawMaxHolesFromUrl || '').trim() !== '';
+      var requestedMaxHoles = MAX_HOLES;
+
+      if (hasExplicitMaxHolesParam) {
+        requestedMaxHoles = parseBoundedInt(rawMaxHolesFromUrl, DEFAULT_MAX_HOLES, EXTENDED_MAX_HOLES, MAX_HOLES);
+      } else if (isFinite(requestedHoles) && requestedHoles > DEFAULT_MAX_HOLES) {
+        requestedMaxHoles = EXTENDED_MAX_HOLES;
+      }
+
+      if (requestedMaxHoles !== MAX_HOLES && typeof applyConfiguredMaxHoles === 'function') {
+        applyConfiguredMaxHoles(requestedMaxHoles);
+      }
+
+      var holesFromUrl = parseBoundedInt(rawHolesFromUrl, 3, MAX_HOLES, parseBoundedInt(holesSlider.value, 3, MAX_HOLES, DEFAULT_HOLES));
       holesSlider.value = String(holesFromUrl);
       if (advancedHolesNumberInput) {
         advancedHolesNumberInput.value = String(holesFromUrl);
@@ -238,9 +254,9 @@ if (window) {
 }
 
 var magicThreadColors = ['#ff595e', '#ffca3a', '#8ac926', '#1982c4', '#6a4c93', '#f15bb5'];
-var joyAudio = new Audio(MUSIC_LIBRARY[currentSongId].path);
+var joyAudio = new Audio();
 joyAudio.preload = 'auto';
-var acknowledgmentsAudio = new Audio(ACKNOWLEDGMENTS_SONG_PATH);
+var acknowledgmentsAudio = new Audio();
 acknowledgmentsAudio.preload = 'auto';
 var isMusicMuted = false;
 var hasMusicStartedSinceLoad = false;
@@ -263,6 +279,160 @@ var ACKNOWLEDGMENTS_SONG_ID = 'acknowledgments';
 var ACKNOWLEDGMENTS_SONG_UNLOCK_STORAGE_KEY = 'stitchlab_acknowledgments_song_unlocked_v1';
 var threadCardReorderSession = null;
 var suppressThreadCardSelectionClick = false;
+var runtimeAudioBlobUrlsByPath = Object.create(null);
+var runtimeAudioBlobLoadPromisesByPath = Object.create(null);
+
+function inferAudioMimeTypeFromPath(audioPath) {
+  var pathValue = String(audioPath || '').toLowerCase();
+  if (pathValue.endsWith('.mp3')) return 'audio/mpeg';
+  if (pathValue.endsWith('.wav')) return 'audio/wav';
+  if (pathValue.endsWith('.ogg')) return 'audio/ogg';
+  return '';
+}
+
+function shouldUseRuntimeAudioBlobFallback() {
+  var runtimeInfo = resolveRuntimeInfoForDiagnostics();
+  return !!(runtimeInfo && runtimeInfo.isTauri);
+}
+
+function resolveRuntimeAudioBlobUrl(audioPath) {
+  var normalizedPath = String(audioPath || '').trim();
+  if (!normalizedPath) return Promise.resolve('');
+  if (runtimeAudioBlobUrlsByPath[normalizedPath]) {
+    return Promise.resolve(runtimeAudioBlobUrlsByPath[normalizedPath]);
+  }
+  if (runtimeAudioBlobLoadPromisesByPath[normalizedPath]) {
+    return runtimeAudioBlobLoadPromisesByPath[normalizedPath];
+  }
+
+  function retryPlaybackWithRuntimeAudioBlob(audioElement, diagnosticTag) {
+    if (!audioElement || !shouldUseRuntimeAudioBlobFallback()) return;
+    var sourcePath = String(audioElement.getAttribute('data-audio-source-path') || '').trim();
+    if (!sourcePath) return;
+    resolveRuntimeAudioBlobUrl(sourcePath).then(function(blobUrl) {
+      if (!blobUrl) return;
+      if (String(audioElement.getAttribute('data-audio-source-path') || '') !== sourcePath) return;
+      audioElement.src = blobUrl;
+      audioElement.setAttribute('data-runtime-audio-fallback-applied', '1');
+      audioElement.load();
+      var playRequest = audioElement.play();
+      if (playRequest && typeof playRequest.catch === 'function') {
+        playRequest.catch(function(error) {
+          recordPackagedRuntimeError('audio.playback.retry.failed', {
+            tag: diagnosticTag,
+            path: sourcePath,
+            error: error && error.message ? String(error.message) : 'Audio retry failed.'
+          });
+        });
+      }
+    }).catch(function(error) {
+      recordPackagedRuntimeError('audio.playback.retry.prepare.failed', {
+        tag: diagnosticTag,
+        path: sourcePath,
+        error: error && error.message ? String(error.message) : 'Audio retry prep failed.'
+      });
+    });
+  }
+
+  runtimeAudioBlobLoadPromisesByPath[normalizedPath] = fetch(normalizedPath, { cache: 'force-cache' })
+    .then(function(response) {
+      if (!response.ok) {
+        throw new Error('Failed to fetch audio source: ' + normalizedPath);
+      }
+      return response.arrayBuffer().then(function(bytes) {
+        var responseType = String(response.headers.get('content-type') || '').toLowerCase();
+        var inferredType = inferAudioMimeTypeFromPath(normalizedPath);
+        var blobType = inferredType || responseType || '';
+        if (blobType.indexOf('audio/') !== 0) {
+          blobType = inferredType || 'application/octet-stream';
+        }
+        var blob = new Blob([bytes], { type: blobType });
+        var objectUrl = URL.createObjectURL(blob);
+        runtimeAudioBlobUrlsByPath[normalizedPath] = objectUrl;
+        return objectUrl;
+      });
+    })
+    .finally(function() {
+      runtimeAudioBlobLoadPromisesByPath[normalizedPath] = null;
+    });
+
+  return runtimeAudioBlobLoadPromisesByPath[normalizedPath];
+}
+
+function setAudioElementSourcePath(audioElement, sourcePath) {
+  if (!audioElement) return;
+  var normalizedPath = String(sourcePath || '').trim();
+  if (!normalizedPath) return;
+  audioElement.setAttribute('data-audio-source-path', normalizedPath);
+  audioElement.setAttribute('data-runtime-audio-fallback-applied', '0');
+  audioElement.src = normalizedPath;
+  audioElement.load();
+  if (!shouldUseRuntimeAudioBlobFallback()) return;
+
+  resolveRuntimeAudioBlobUrl(normalizedPath).then(function(blobUrl) {
+    if (!blobUrl) return;
+    if (String(audioElement.getAttribute('data-audio-source-path') || '') !== normalizedPath) return;
+    audioElement.src = blobUrl;
+    audioElement.setAttribute('data-runtime-audio-fallback-applied', '1');
+    audioElement.load();
+    if (audioElement === joyAudio && shouldMusicBePlaying && shouldMusicBePlaying() && !isMusicMuted) {
+      playMusicFromCurrentState();
+    } else if (audioElement === acknowledgmentsAudio && shouldAcknowledgmentsMusicBePlaying && shouldAcknowledgmentsMusicBePlaying() && !isMusicMuted) {
+      var ackRequest = audioElement.play();
+      if (ackRequest && typeof ackRequest.catch === 'function') {
+        ackRequest.catch(function() {});
+      }
+    }
+  }).catch(function(error) {
+    recordPackagedRuntimeError('audio.source.fallback.prepare.failed', {
+      path: normalizedPath,
+      error: error && error.message ? String(error.message) : 'Audio blob fallback prep failed.'
+    });
+  });
+}
+
+function attachRuntimeAudioFallback(audioElement, diagnosticTag) {
+  if (!audioElement) return;
+  audioElement.addEventListener('error', function() {
+    var sourcePath = String(audioElement.getAttribute('data-audio-source-path') || '').trim();
+    var alreadyAppliedFallback = String(audioElement.getAttribute('data-runtime-audio-fallback-applied') || '') === '1';
+
+    recordPackagedRuntimeError('audio.playback.element.error', {
+      tag: diagnosticTag,
+      path: sourcePath || String(audioElement.currentSrc || ''),
+      alreadyAppliedFallback: alreadyAppliedFallback
+    });
+
+    if (!sourcePath || alreadyAppliedFallback || !shouldUseRuntimeAudioBlobFallback()) return;
+    resolveRuntimeAudioBlobUrl(sourcePath).then(function(blobUrl) {
+      if (!blobUrl) return;
+      if (String(audioElement.getAttribute('data-audio-source-path') || '') !== sourcePath) return;
+      audioElement.src = blobUrl;
+      audioElement.setAttribute('data-runtime-audio-fallback-applied', '1');
+      audioElement.load();
+      if (diagnosticTag === 'joy-audio' && shouldMusicBePlaying && shouldMusicBePlaying() && !isMusicMuted) {
+        playMusicFromCurrentState();
+      }
+      if (diagnosticTag === 'acknowledgments-audio' && shouldAcknowledgmentsMusicBePlaying && shouldAcknowledgmentsMusicBePlaying() && !isMusicMuted) {
+        var retryRequest = audioElement.play();
+        if (retryRequest && typeof retryRequest.catch === 'function') {
+          retryRequest.catch(function() {});
+        }
+      }
+    }).catch(function(error) {
+      recordPackagedRuntimeError('audio.playback.fallback.failed', {
+        tag: diagnosticTag,
+        path: sourcePath,
+        error: error && error.message ? String(error.message) : 'Audio fallback failed.'
+      });
+    });
+  });
+}
+
+setAudioElementSourcePath(joyAudio, MUSIC_LIBRARY[currentSongId].path);
+setAudioElementSourcePath(acknowledgmentsAudio, ACKNOWLEDGMENTS_SONG_PATH);
+attachRuntimeAudioFallback(joyAudio, 'joy-audio');
+attachRuntimeAudioFallback(acknowledgmentsAudio, 'acknowledgments-audio');
 
 function seekAudioToStartupPreviewOffset(audioEl) {
   if (!audioEl) return;
@@ -534,8 +704,7 @@ function runParamlessStartupTailPreview(onComplete, options) {
   });
   currentAnimationBpm = previewBpm;
   joyAudio.pause();
-  joyAudio.src = PARAMLESS_STARTUP_PREVIEW_SONG_PATH;
-  joyAudio.load();
+  setAudioElementSourcePath(joyAudio, PARAMLESS_STARTUP_PREVIEW_SONG_PATH);
   seekAudioToStartupPreviewOffset(joyAudio);
   hasMusicStartedSinceLoad = false;
 
@@ -566,6 +735,8 @@ function runParamlessStartupTailPreview(onComplete, options) {
       if (errorName === 'NotAllowedError') {
         previewAutoplayBlocked = true;
         console.debug('[StartupPreviewAudio] autoplay blocked by browser policy; continuing startup preview animation without fanfare audio');
+      } else if (errorName === 'NotSupportedError' || errorName === 'AbortError') {
+        retryPlaybackWithRuntimeAudioBlob(joyAudio, 'startup-preview');
       }
     });
   }
@@ -646,8 +817,7 @@ function runParamlessStartupTailPreview(onComplete, options) {
       pendingFinalizeTimer = null;
     }
     joyAudio.pause();
-    joyAudio.src = previousSongPath;
-    joyAudio.load();
+    setAudioElementSourcePath(joyAudio, previousSongPath);
     hasMusicStartedSinceLoad = false;
     currentAnimationBpm = previousBpm;
     syncAdvancedTempoControls();
@@ -1738,6 +1908,9 @@ function playMusicFromCurrentState() {
         shouldMusicBePlaying: !!shouldMusicBePlaying(),
         isStartupPreview: !!startupTailPreviewInProgress
       });
+      if (error && (error.name === 'NotSupportedError' || error.name === 'AbortError')) {
+        retryPlaybackWithRuntimeAudioBlob(joyAudio, 'playback-main');
+      }
     });
   }
 }
@@ -1755,8 +1928,11 @@ function updateMusicPlaybackState() {
     }
     var ackPlay = acknowledgmentsAudio.play();
     if (ackPlay && typeof ackPlay.catch === 'function') {
-      ackPlay.catch(function() {
+      ackPlay.catch(function(error) {
         // Ignore autoplay-policy rejections; the next user gesture will retry.
+        if (error && (error.name === 'NotSupportedError' || error.name === 'AbortError')) {
+          retryPlaybackWithRuntimeAudioBlob(acknowledgmentsAudio, 'acknowledgments-modal');
+        }
       });
     }
     return;
@@ -2154,8 +2330,7 @@ function setCurrentSong(songId, options) {
   syncAdvancedTempoControls();
   syncKidTempoPresetControls();
   joyAudio.pause();
-  joyAudio.src = MUSIC_LIBRARY[currentSongId].path;
-  joyAudio.load();
+  setAudioElementSourcePath(joyAudio, MUSIC_LIBRARY[currentSongId].path);
   hasMusicStartedSinceLoad = false;
 
   if (shouldResume) {

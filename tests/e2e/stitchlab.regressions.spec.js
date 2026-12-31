@@ -3730,6 +3730,84 @@ test.describe('StitchLab regressions', () => {
     await expect.poll(() => new URL(page.url()).searchParams.get('stitchingHoles')).toBe('27');
   });
 
+  test('pattern detail load restores extended hole-count patterns above default limit', async ({ page }) => {
+    await suppressStartupOnboarding(page);
+    await page.goto('/stitchlab.html');
+    const patternName = 'Extended Hole Count Load ' + String(Date.now());
+
+    await page.evaluate(() => {
+      if (typeof applyConfiguredMaxHoles === 'function') {
+        applyConfiguredMaxHoles(1024);
+      }
+      function setRangeValue(id, value) {
+        var slider = document.getElementById(id);
+        if (!slider) return;
+        slider.value = String(value);
+        var inputEvt = document.createEvent('Event');
+        inputEvt.initEvent('input', true, true);
+        slider.dispatchEvent(inputEvt);
+        var changeEvt = document.createEvent('Event');
+        changeEvt.initEvent('change', true, true);
+        slider.dispatchEvent(changeEvt);
+      }
+      setRangeValue('holes', 240);
+      setRangeValue('jump', 11);
+      if (typeof scheduleUrlStateSync === 'function') {
+        scheduleUrlStateSync(true);
+      }
+    });
+
+    await expect(page.locator('#holes')).toHaveValue('240');
+
+    await page.locator('#kid-save-toggle').click();
+    const saveModal = page.locator('#pattern-save-modal');
+    await expect(saveModal).toHaveClass(/open/);
+    await page.locator('#pattern-save-name-input').fill(patternName);
+    await page.locator('#pattern-save-description-input').fill('Pattern with extended holes should restore max and value.');
+    await page.locator('#pattern-save-confirm-btn').click();
+    await expect(saveModal).not.toHaveClass(/open/);
+
+    await page.evaluate(() => {
+      if (typeof applyConfiguredMaxHoles === 'function') {
+        applyConfiguredMaxHoles(144);
+      }
+      function setRangeValue(id, value) {
+        var slider = document.getElementById(id);
+        if (!slider) return;
+        slider.value = String(value);
+        var inputEvt = document.createEvent('Event');
+        inputEvt.initEvent('input', true, true);
+        slider.dispatchEvent(inputEvt);
+        var changeEvt = document.createEvent('Event');
+        changeEvt.initEvent('change', true, true);
+        slider.dispatchEvent(changeEvt);
+      }
+      setRangeValue('holes', 60);
+    });
+    await expect(page.locator('#holes')).toHaveValue('60');
+
+    await page.evaluate(() => {
+      var discoveryToggle = document.getElementById('discovery-toggle');
+      if (discoveryToggle) discoveryToggle.click();
+    });
+    const savedCard = page.locator('.discovery-card').filter({ hasText: patternName }).first();
+    await expect(savedCard).toBeVisible();
+    await savedCard.getByRole('button', { name: /View Pattern/i }).click();
+
+    const detailModal = page.locator('#pattern-detail-modal');
+    await expect(detailModal).toHaveClass(/open/);
+    await page.locator('#pattern-detail-load-btn').click();
+    await expect(detailModal).not.toHaveClass(/open/);
+
+    await expect(page.locator('#holes')).toHaveValue('240');
+    await expect.poll(() => page.evaluate(() => {
+      var maxSelect = document.getElementById('advanced-holes-max');
+      return String(maxSelect && maxSelect.value || '');
+    })).toBe('1024');
+    await expect.poll(() => new URL(page.url()).searchParams.get('stitchingHoles')).toBe('240');
+    await expect.poll(() => new URL(page.url()).searchParams.get('stitchingHolesMax')).toBe('1024');
+  });
+
   test('pattern detail load for user patterns preserves currently active song and tempo', async ({ page }) => {
     await suppressStartupOnboarding(page);
     await page.goto('/stitchlab.html');
@@ -3756,7 +3834,8 @@ test.describe('StitchLab regressions', () => {
 
       return {
         songId: String(window.currentSongId || ''),
-        bpm: Number(window.currentAnimationBpm || 0)
+        bpm: Number(window.currentAnimationBpm || 0),
+        isMuted: !!window.isMusicMuted
       };
     });
 
@@ -3797,12 +3876,14 @@ test.describe('StitchLab regressions', () => {
 
       return {
         songId: String(window.currentSongId || ''),
-        bpm: Number(window.currentAnimationBpm || 0)
+        bpm: Number(window.currentAnimationBpm || 0),
+        isMuted: !!window.isMusicMuted
       };
     }, savedPlayback.songId);
 
     expect(activePlaybackBeforeLoad).not.toBeNull();
     expect(activePlaybackBeforeLoad.songId).toBeTruthy();
+    expect(typeof activePlaybackBeforeLoad.isMuted).toBe('boolean');
 
     const playbackPositionBeforeLoad = await page.evaluate(async () => {
       var audio = window.joyAudio;
@@ -3849,8 +3930,10 @@ test.describe('StitchLab regressions', () => {
     await expect(detailModal).not.toHaveClass(/open/);
     await expect.poll(() => page.evaluate(() => String(window.currentSongId || ''))).toBe(activePlaybackBeforeLoad.songId);
     await expect.poll(() => page.evaluate(() => Number(window.currentAnimationBpm || 0))).toBe(activePlaybackBeforeLoad.bpm);
+    await expect.poll(() => page.evaluate(() => !!window.isMusicMuted)).toBe(activePlaybackBeforeLoad.isMuted);
     await expect.poll(() => new URL(page.url()).searchParams.get('song')).toBe(activePlaybackBeforeLoad.songId);
     await expect.poll(() => Number(new URL(page.url()).searchParams.get('bpm') || '0')).toBe(activePlaybackBeforeLoad.bpm);
+    await expect.poll(() => new URL(page.url()).searchParams.get('musicMuted')).toBe(activePlaybackBeforeLoad.isMuted ? '1' : '0');
     const playbackAfterLoad = await page.evaluate(() => ({
       currentTime: Number(window.joyAudio && window.joyAudio.currentTime || 0),
       paused: !!(window.joyAudio && window.joyAudio.paused)
